@@ -466,7 +466,10 @@ namespace Ranalo.Controllers
             {
                 // Agents enrol for the dealer they work for, never another.
                 dealerId = settings.DealerId;
-                if (stock != null && stock.DealerId > 0 && stock.DealerId != dealerId)
+                // A closed dealer's stock is the company's now: it can be sold
+                // and goes to the agent's dealer (Ronald Oty, 27 Nov 2026).
+                if (stock != null && stock.DealerId > 0 && stock.DealerId != dealerId
+                    && !DealerRules.IsClosed((await _userService.GetDealerByDealerId(stock.DealerId))?.CompanyName))
                 {
                     response.Errors.Add($"Stock phone {stock.IMEI} belongs to another dealer, so you can't sell it.");
                 }

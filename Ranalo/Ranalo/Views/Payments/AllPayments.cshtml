@@ -1,4 +1,4 @@
-@using Ranalo.Models
+﻿@using Ranalo.Models
 @*
     For more information on enabling MVC for empty projects, visit https://go.microsoft.com/fwlink/?LinkID=397860
 *@
@@ -212,7 +212,7 @@
             <div class="modal-header">
                 <h5 class="modal-title">Upload Payments</h5>
             </div>
-            <form action="/upload-payments" method="post" enctype="multipart/form-data">
+            <form action="/upload-payments" method="post" enctype="multipart/form-data" id="upload-payments-form">
                 <div class="modal-body">
                     <div class="nk-block nk-block-lg">
                         <div class="card">
@@ -230,6 +230,10 @@
                         </div>
                     </div><!-- .nk-block -->
                 </div>
+                <div id="upload-payments-busy" class="alert alert-info mx-3 d-none" role="status">
+                    <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>
+                    Importing the statement&hellip; <span id="upload-payments-secs">0</span>s. Keep this page open; it usually takes under a minute.
+                </div>
                 <div class="modal-footer bg-light">
                     <button type="button" data-bs-dismiss="modal" class="btn btn-lg btn-danger">Cancel</button>
                     <button type="submit" class="btn btn-lg btn-primary">Save</button>
@@ -243,6 +247,23 @@
 @section Scripts {
     <script src="~/js/watchlist-table.js"></script>
     <script>
+        // Import: say it's working, with a running count of seconds, until
+        // the page comes back with the result.
+        (function () {
+            var form = document.getElementById('upload-payments-form');
+            if (!form) return;
+            form.addEventListener('submit', function (e) {
+                var file = form.querySelector('input[type=file]');
+                if (!file || !file.files || file.files.length === 0) return;
+                var busy = document.getElementById('upload-payments-busy');
+                var secs = document.getElementById('upload-payments-secs');
+                busy.classList.remove('d-none');
+                form.querySelectorAll('button').forEach(function (b) { b.disabled = true; });
+                var started = Date.now();
+                setInterval(function () { secs.textContent = Math.round((Date.now() - started) / 1000); }, 1000);
+            });
+        })();
+
         // Statement Uploads links to /allpayments#upload-payments: open the import.
         if (location.hash === '#upload-payments' && window.bootstrap) {
             var m = document.getElementById('upload-payments');

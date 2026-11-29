@@ -64,7 +64,7 @@ namespace Ranalo.Services
             stock.Imei2 = sale.Imei2;
             if (DeviceLockRules.IsTranssion(stock.DeviceBrand))
             {
-                return await _transsionWorkflow.AttachStockSaleAsync(stock, await DeviceGroupForDealerAsync(stock.DealerId));
+                return await _transsionWorkflow.AttachStockSaleAsync(stock, await DeviceGroupForDealerAsync(stock));
             }
 
             // Knox: the device row is made when it's approved (CreateDeviceFromKnox).
@@ -77,7 +77,7 @@ namespace Ranalo.Services
             if (DeviceLockRules.IsTranssion(newEnrolment.DeviceBrand))
             {
                 return await _transsionWorkflow.PreEnrolAsync(
-                    newEnrolment, await DeviceGroupForDealerAsync(newEnrolment.DealerId));
+                    newEnrolment, await DeviceGroupForDealerAsync(newEnrolment));
             }
 
             //Create Enrolment
@@ -120,9 +120,18 @@ namespace Ranalo.Services
         // Dealers.DealerReference. Enrolment.DealerId is the Dealers.DealerId
         // key, which only matched by accident (admin enrolments, DealerId 0 =
         // Renalo's reference "0000"). No dealer found: keep the id as before.
-        private async Task<int?> DeviceGroupForDealerAsync(int dealerId)
+        // A closed dealer's phone goes to Ranalo Credit (DealerRules.SaleDealer),
+        // and the enrolment is moved with it so commission and reports agree.
+        private async Task<int?> DeviceGroupForDealerAsync(Enrolment enrolment)
         {
+            var dealerId = enrolment.DealerId;
             var dealer = await _dealers.GetDealerByDealerIdAsync(dealerId);
+            if (dealer != null && DealerRules.IsClosed(dealer.CompanyName))
+            {
+                var company = await _dealers.GetDealerByDealerRefAsync(DealerRules.CompanyReference);
+                dealer = DealerRules.SaleDealer(dealer, company);
+                if (dealer != null) enrolment.DealerId = dealer.DealerId;
+            }
             return dealer != null && int.TryParse(dealer.DealerReference, out var group) ? group : dealerId;
         }
 
@@ -133,6 +142,13 @@ namespace Ranalo.Services
             if (deviceDetails != null && deviceDetails.DeviceList != null && deviceDetails.DeviceList.Any())
             {
                 var newdevice = deviceDetails.DeviceList.FirstOrDefault(x => x.Imei == newEnrolment.IMEI);
+                var dealerBefore = newEnrolment.DealerId;
+                var deviceGroupId = await DeviceGroupForDealerAsync(newEnrolment);
+                if (newEnrolment.DealerId != dealerBefore)
+                {
+                    // Its dealer has closed: the sale goes to Ranalo Credit.
+                    await _enrolmentRepository.UpdateEnrolmentAsync(newEnrolment);
+                }
                 //Create a device in our db
                 var deviceToDb = new Ranalo.Woocommece.Api.Models.Device()
                 {
@@ -149,7 +165,7 @@ namespace Ranalo.Services
                     AdminLockType = "admin_complete",
                     LockType = SetLockedByRelock(newdevice.RelockTimestamp) == false ? "unlocked" : "complete",
                     Locked = SetLockedByRelock(newdevice.RelockTimestamp),
-                    DeviceGroupId = await DeviceGroupForDealerAsync(newEnrolment.DealerId),
+                    DeviceGroupId = deviceGroupId,
                     // AppVersionCode = newdevice.AgentVersion,
                     AppVersionName = newdevice.FirmwareVersion,
                     CreatedAt = DateTimeOffset.FromUnixTimeMilliseconds(newdevice.CreateDate).UtcDateTime.ToString("dd-MM-yy HH:mm:ss 'UTC'"),
@@ -495,7 +511,14 @@ namespace Ranalo.Services
                 return new WorkflowResult(false, "Enrolment not found.");
             }
 
-            return await _transsionWorkflow.SendAgainAsync(enrolmentId, actor, await DeviceGroupForDealerAsync(enrolment.DealerId));
+            var dealerBefore = enrolment.DealerId;
+            var group = await DeviceGroupForDealerAsync(enrolment);
+            if (enrolment.DealerId != dealerBefore)
+            {
+                // Its dealer has closed: SendAgainAsync reloads the enrolment.
+                await _enrolmentRepository.UpdateEnrolmentAsync(enrolment);
+            }
+            return await _transsionWorkflow.SendAgainAsync(enrolmentId, actor, group);
         }
 
         public async Task<Enrolment> UpdateEnrolmentasync(Enrolment newEnrolment)

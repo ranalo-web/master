@@ -98,54 +98,58 @@ namespace Ranalo.Woocommece.Api.DataStore
             return await _db.QueryAsync<MpesaRecord>(sql);
         }
 
+        // Saves payments whose M-Pesa code isn't recorded yet, and returns the
+        // account number of each one saved. A code repeated within the batch
+        // is saved once (its first row), as before.
+        //
+        // The rows go to the database as JSON in one statement per 2,000,
+        // instead of a lookup and an insert per row: a 5,000-row statement
+        // took 10,000 round trips and ran past Azure's 230-second request
+        // limit ("500 - The request timed out") on Import Payments.
         public async Task<List<string>> SaveToDatabaseAsync(Dictionary<string, List<MpesaRecord>> groupedRecords)
         {
-            try
-            {
-                var response = new List<string>();
-
-                const string insertQuery = @"
-        INSERT INTO [dbo].[KosePayments] ([AccountNo], [MpesaCode], [Amount], [PaymentDate], [AmountValue], [PaymentDateValue], [Created], [Imported])
-        VALUES (@AccountNo, @MpesaCode, @Amount, @PaymentDate, @AmountValue, @PaymentDateValue, GETDATE(), @Imported)";
-
-                foreach (var kvp in groupedRecords)
+            var rows = groupedRecords
+                .SelectMany(kvp => kvp.Value.Select(r => new KosePaymentRow
                 {
-                    string groupKey = kvp.Key;
-                    List<MpesaRecord> records = kvp.Value;
+                    AccountNo = kvp.Key,
+                    MpesaCode = r.MpesaCode,
+                    Amount = r.Amount,
+                    PaymentDate = r.PaymentDate,
+                    AmountValue = r.AmountValue,
+                    PaymentDateValue = r.PaymentDateValue,
+                    Imported = r.Imported,
+                }))
+                .GroupBy(r => r.MpesaCode, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .ToList();
 
-                    foreach (var record in records)
-                    {
-                        //Check if already exist
-                        var existingSql = @"SELECT * 
-                                          FROM [dbo].[KosePayments]
-                                        WHERE [MpesaCode] = @MpesaCode";
-                    var existing = await _db.QueryFirstOrDefaultAsync<MpesaRecord>(existingSql, new { AccountNo = groupKey , MpesaCode = record.MpesaCode });
+            const string insertNew = @"
+                INSERT INTO [dbo].[KosePayments] ([AccountNo], [MpesaCode], [Amount], [PaymentDate], [AmountValue], [PaymentDateValue], [Created], [Imported])
+                OUTPUT inserted.[AccountNo]
+                SELECT j.AccountNo, j.MpesaCode, j.Amount, j.PaymentDate, j.AmountValue, j.PaymentDateValue, GETDATE(), j.Imported
+                FROM OPENJSON(@Json) WITH (
+                    AccountNo NVARCHAR(50), MpesaCode NVARCHAR(50), Amount NVARCHAR(50), PaymentDate NVARCHAR(50),
+                    AmountValue DECIMAL(18, 2), PaymentDateValue DATETIME2, Imported BIT) j
+                WHERE NOT EXISTS (SELECT 1 FROM [dbo].[KosePayments] k WHERE k.[MpesaCode] = j.MpesaCode)";
 
-                        if (existing == null)
-                        {
-                            response.Add(groupKey);
-                            await _db.ExecuteAsync(insertQuery, new
-                            {
-                                AccountNo = groupKey,
-                                record.MpesaCode,
-                                record.Amount,
-                                record.PaymentDate,
-                                record.AmountValue,
-                                record.PaymentDateValue,
-                                record.Imported
-                            });
-                        }
-                    }
-                }
-
-                return response;
-            }
-            catch (Exception) 
+            var saved = new List<string>();
+            foreach (var chunk in rows.Chunk(2000))
             {
-
-                throw;
+                var json = System.Text.Json.JsonSerializer.Serialize(chunk);
+                saved.AddRange(await _db.QueryAsync<string>(insertNew, new { Json = json }, commandTimeout: 120));
             }
-            
+            return saved;
+        }
+
+        private sealed class KosePaymentRow
+        {
+            public string AccountNo { get; set; } = "";
+            public string MpesaCode { get; set; } = "";
+            public string Amount { get; set; } = "";
+            public string PaymentDate { get; set; } = "";
+            public decimal AmountValue { get; set; }
+            public DateTime PaymentDateValue { get; set; }
+            public bool? Imported { get; set; }
         }
 
         public async Task SaveDevicesToDatabaseAsync(List<Device> groupedRecords)

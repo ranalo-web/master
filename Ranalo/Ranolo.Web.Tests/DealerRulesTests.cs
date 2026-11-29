@@ -46,5 +46,19 @@ namespace Ranolo.Web.Tests
             var closed = Ranalo.Models.DealersViewModel.Page(dealers, 1, 20, "", showClosed: true);
             Assert.That(closed.Dealers!.Select(d => d.DealerId), Is.EqualTo(new[] { 1 }));
         }
+
+        [Test]
+        public void SaleDealer_ClosedDealerGoesToRanaloCredit()
+        {
+            var company = new Dealer { DealerId = 11, DealerReference = "0000", CompanyName = "Ranalo Credit" };
+            var closed = new Dealer { DealerId = 15, DealerReference = "9086", CompanyName = "Ronald Oty (closed)" };
+            var open = new Dealer { DealerId = 2, DealerReference = "1234", CompanyName = "Jacksolo Group" };
+
+            Assert.That(DealerRules.SaleDealer(closed, company), Is.SameAs(company));
+            Assert.That(DealerRules.SaleDealer(open, company), Is.SameAs(open));
+            // No Ranalo Credit found, or no dealer: left as it was.
+            Assert.That(DealerRules.SaleDealer(closed, null), Is.SameAs(closed));
+            Assert.That(DealerRules.SaleDealer(null, company), Is.Null);
+        }
     }
 }

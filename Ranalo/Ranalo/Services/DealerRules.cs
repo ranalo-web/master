@@ -20,5 +20,16 @@ namespace Ranalo.Services
 
         public static List<Dealer> Open(IEnumerable<Dealer>? dealers) =>
             (dealers ?? Enumerable.Empty<Dealer>()).Where(d => !IsClosed(d.CompanyName)).ToList();
+
+        // Ranalo Credit, the company's own dealer: company sales and the book
+        // of a closed dealer go here.
+        public const string CompanyReference = "0000";
+
+        // The dealer a sale goes to. A phone can still be on a dealer that
+        // has since closed (a stock phone moved to Ronald Oty before he
+        // became an agent, sold 27 Nov 2026 under the closed dealer, so no
+        // commission): it goes to Ranalo Credit instead. null company = keep.
+        public static Dealer? SaleDealer(Dealer? dealer, Dealer? company) =>
+            dealer != null && IsClosed(dealer.CompanyName) && company != null ? company : dealer;
     }
 }
