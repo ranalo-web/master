@@ -210,10 +210,13 @@ namespace Ranalo.DataStore
             var offset = (page - 1) * pageSize;
 
             var countSql = @"WITH
+                        -- A payment moved with Assign Payments counts on the account it was moved to.
                         ValidPayments AS (
-                            SELECT *
-                            FROM KosePayments
-                            WHERE AccountNoBigint IS NOT NULL
+                            SELECT kp.Id, kp.MpesaCode, kp.Amount, kp.AmountValue, kp.PaymentDate, kp.PaymentDateValue,
+                                   COALESCE(op.AccountNoBigint, kp.AccountNoBigint) AS AccountNoBigint
+                            FROM KosePayments kp
+                            LEFT JOIN OrphanedPayments op ON op.MpesaCode = kp.MpesaCode
+                            WHERE COALESCE(op.AccountNoBigint, kp.AccountNoBigint) IS NOT NULL
                         ),
                         PTable1 AS (
                             SELECT 
@@ -262,7 +265,7 @@ namespace Ranalo.DataStore
                             ci.Monthly,
                             ci.AssignedAgentId
                         	from Devices d
-                        	INNER join KosePayments p on p.AccountNoBigint = d.Id
+                        	INNER join ValidPayments p on p.AccountNoBigint = d.Id
                         	INNER join Contract_Info ci on ci.ID = p.AccountNoBigint
                             AND ci.EndDate IS NULL
                         	--where  wo.MpesaDepositRef is not null
@@ -331,10 +334,13 @@ namespace Ranalo.DataStore
             var queryRecords = await _db.QueryAsync<int>(countSql, new { SearchTerm = searchParam, dealerId, AgentUserId = agentUserId });
             var totalRecords = queryRecords.Count();
             var sql = @"WITH
+                -- A payment moved with Assign Payments counts on the account it was moved to.
                 ValidPayments AS (
-                    SELECT *
-                    FROM KosePayments
-                    WHERE AccountNoBigint IS NOT NULL
+                    SELECT kp.Id, kp.MpesaCode, kp.Amount, kp.AmountValue, kp.PaymentDate, kp.PaymentDateValue,
+                           COALESCE(op.AccountNoBigint, kp.AccountNoBigint) AS AccountNoBigint
+                    FROM KosePayments kp
+                    LEFT JOIN OrphanedPayments op ON op.MpesaCode = kp.MpesaCode
+                    WHERE COALESCE(op.AccountNoBigint, kp.AccountNoBigint) IS NOT NULL
                 ),
                 PTable1 AS (
                     SELECT 
@@ -384,7 +390,7 @@ namespace Ranalo.DataStore
                 	ci.Term_in_Months AS TermsInMonths,
                     ci.AssignedAgentId
                     from Devices d
-                    INNER join KosePayments p on p.AccountNoBigint = d.Id
+                    INNER join ValidPayments p on p.AccountNoBigint = d.Id
                     INNER join Contract_Info ci on ci.ID = p.AccountNoBigint
                     AND ci.EndDate IS NULL
                     --where  wo.MpesaDepositRef is not null
