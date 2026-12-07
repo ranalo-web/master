@@ -69,8 +69,10 @@ namespace Ranolo.Web.Tests
                 Assert.That(RepoStockRules.CannotSell(InStock(), noDaily), Does.Contain("daily rate"));
                 var badTerm = Sale(); badTerm.TermInMonths = 0;
                 Assert.That(RepoStockRules.CannotSell(InStock(), badTerm), Does.Contain("term"));
-                var noDealer = Sale(); noDealer.DealerReference = 0;
+                var noDealer = Sale(); noDealer.DealerReference = null;
                 Assert.That(RepoStockRules.CannotSell(InStock(), noDealer), Does.Contain("dealer"));
+                var company = Sale(); company.DealerReference = 0;   // Ranalo Credit, code 0000
+                Assert.That(RepoStockRules.CannotSell(InStock(), company), Is.Null);
                 var negative = Sale(); negative.Deposit = -1;
                 Assert.That(RepoStockRules.CannotSell(InStock(), negative), Does.Contain("negative"));
             });

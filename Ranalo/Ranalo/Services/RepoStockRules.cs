@@ -50,7 +50,7 @@ namespace Ranalo.Services
                 return "Enter the daily rate.";
             if (sale.TermInMonths is < 1 or > 36)
                 return "The term must be between 1 and 36 months.";
-            if (sale.DealerReference <= 0)
+            if (sale.DealerReference is null or < 0)
                 return "Choose the selling dealer.";
             return null;
         }

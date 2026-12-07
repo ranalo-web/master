@@ -106,7 +106,7 @@ namespace Ranalo.Models
         public decimal Daily { get; set; }
         public decimal TermInMonths { get; set; } = 12;
         public decimal? BuyingPrice { get; set; }
-        public int DealerReference { get; set; }
+        public int? DealerReference { get; set; }   // null = not chosen; 0 = Ranalo Credit (0000)
         public int? AgentUserId { get; set; }
     }
 

@@ -121,7 +121,7 @@ namespace Ranalo.Services
 
         public async Task<IEnumerable<DataStore.DataModels.User>> GetAgentsAsync(int dealerReference)
         {
-            var dealer = (await _dealers.GetAllDealersAsync()).FirstOrDefault(d => d.DealerReference == dealerReference.ToString());
+            var dealer = (await _dealers.GetAllDealersAsync()).FirstOrDefault(d => int.TryParse(d.DealerReference, out var r) && r == dealerReference);
             return dealer == null ? Enumerable.Empty<DataStore.DataModels.User>() : await _dealers.GetAgentsByDealerIdAsync(dealer.DealerId);
         }
     }
