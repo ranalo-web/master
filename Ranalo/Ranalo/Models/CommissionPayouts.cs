@@ -55,6 +55,36 @@ namespace Ranalo.Models
 
         // Accounts that matched the search box, if any.
         public List<CommissionMatchedAccount> MatchedAccounts { get; set; } = new();
+
+        // Every account behind this payee's totals, newest first: shown when
+        // the Accounts count on Pay Commissions is clicked. Includes a
+        // dealer's no-commission accounts whose arrears are being recovered.
+        public List<CommissionPayeeAccountLine> AccountLines { get; set; } = new();
+    }
+
+    // One account's share of a payee's commission (CommissionPayees.Summarize).
+    public class CommissionPayeeAccountLine
+    {
+        public long AccountId { get; set; }
+        public long ContractId { get; set; }
+        public string CustomerName { get; set; } = "";
+        public string? AgentName { get; set; }
+        public DateTime StartDate { get; set; }
+
+        // More than 7 days past the lock date (counts toward the default rate).
+        public bool InArrears { get; set; }
+        public int DaysPastLock { get; set; }
+
+        // Earns nothing (legacy etc.); listed only while arrears are recovered.
+        public bool NoCommission { get; set; }
+
+        public decimal Earned { get; set; }
+        public decimal Deducted { get; set; }
+        public decimal Paid { get; set; }
+
+        // This account on its own: earned less arrears less paid. Negative
+        // when paid ahead or behind by more than it earned.
+        public decimal Balance => Earned - Deducted - Paid;
     }
 
     public class CommissionMatchedAccount

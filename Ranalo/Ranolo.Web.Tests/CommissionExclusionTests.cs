@@ -122,6 +122,48 @@ namespace Ranolo.Web.Tests
         }
 
         [Test]
+        public void Summary_ListsEachAccountNewestFirst_AndTheyAddUpToThePool()
+        {
+            var accounts = new List<CommissionAccount>
+            {
+                Account(1, Inputs(agentPaid: 2_000m)),
+                Account(3, Inputs(arrears: -500m), daysPastLock: 10),
+                Account(2, Inputs()),
+            };
+
+            var agent = CommissionPayees.Summarize(CommissionPayeeType.Agent, 7, accounts);
+
+            Assert.That(agent.AccountLines.Select(l => l.ContractId), Is.EqualTo(new[] { 3L, 2L, 1L }));
+            Assert.That(agent.AccountLines.Sum(l => l.Earned), Is.EqualTo(agent.Pool.Earned));
+            Assert.That(agent.AccountLines.Sum(l => l.Deducted), Is.EqualTo(agent.Pool.Deducted));
+            Assert.That(agent.AccountLines.Sum(l => l.Paid), Is.EqualTo(agent.Pool.Paid));
+            var behind = agent.AccountLines[0];
+            Assert.That(behind.InArrears, Is.True);
+            Assert.That(behind.DaysPastLock, Is.EqualTo(10));
+            Assert.That(behind.Deducted, Is.EqualTo(500m));
+            Assert.That(agent.AccountLines[2].Balance, Is.EqualTo(agent.AccountLines[2].Earned - 2_000m));
+        }
+
+        [Test]
+        public void DealerSummary_ListsRecoveringLegacyAccountsMarkedNoCommission()
+        {
+            var accounts = new List<CommissionAccount>
+            {
+                Account(1, Inputs()),
+                Account(2, Inputs(arrears: -800m, exclusion: Legacy(recover: true))),
+            };
+
+            var dealer = CommissionPayees.Summarize(CommissionPayeeType.Dealer, 1, accounts);
+
+            Assert.That(dealer.Accounts, Is.EqualTo(1));
+            Assert.That(dealer.AccountLines, Has.Count.EqualTo(2));
+            var legacy = dealer.AccountLines.Single(l => l.ContractId == 2);
+            Assert.That(legacy.NoCommission, Is.True);
+            Assert.That(legacy.Earned, Is.EqualTo(0m));
+            Assert.That(legacy.Deducted, Is.EqualTo(800m));
+        }
+
+        [Test]
         public void PayeeLists_DropLegacy_ExceptRecoveringOnTheDealerSide()
         {
             var accounts = new List<CommissionAccount>

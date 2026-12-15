@@ -89,6 +89,28 @@ namespace Ranalo.Services
                 MissingBuyingPriceCount = isAgent ? 0 : earning.Count(a => !a.BuyingPrice.HasValue),
                 AdvancePayable = isAgent ? 0 : CommissionPayoutRules.AdvancePayable(payout, payout.Select(x => x.ContractId), suspended),
                 PaidAhead = isAgent ? 0 : CommissionPayoutRules.PaidAhead(pool),
+                AccountLines = accounts
+                    .Select(a =>
+                    {
+                        var p = ToPayoutAccount(payeeType, a);
+                        return new CommissionPayeeAccountLine
+                        {
+                            AccountId = a.AccountId,
+                            ContractId = p.ContractId,
+                            CustomerName = a.CustomerName,
+                            AgentName = a.AgentName,
+                            StartDate = a.StartDate,
+                            InArrears = InArrears(a),
+                            DaysPastLock = (int)Math.Max(0, Math.Floor(a.DaysPastLock)),
+                            NoCommission = a.Commission.NoCommission,
+                            Earned = p.Earned,
+                            Deducted = p.Deducted,
+                            Paid = p.Paid,
+                        };
+                    })
+                    .OrderByDescending(l => l.StartDate)
+                    .ThenByDescending(l => l.ContractId)
+                    .ToList(),
             };
         }
 

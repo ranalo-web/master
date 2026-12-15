@@ -23,6 +23,11 @@
 }
 
 <link rel="stylesheet" href="~/css/watchlist-table.css?v=4">
+<style>
+    .wl-accounts-cell { white-space: nowrap; background: rgba(101,118,255,.05); padding: .75rem 1rem !important; }
+    .wl-accounts-cell table { background: transparent; font-size: 13px; }
+    tr.wl-open .wl-toggle .icon { transform: rotate(180deg); }
+</style>
 
 <div class="nk-content-body">
     <div class="nk-block-head nk-block-head-sm">
@@ -147,7 +152,17 @@
                                                 <span class="d-block sub-text">+@(p.MatchedAccounts.Count - 5) more matching accounts</span>
                                             }
                                         </td>
-                                        <td>@p.Accounts.ToString("N0")</td>
+                                        <td data-sort="@p.Accounts">
+                                            @if (p.AccountLines.Count > 0)
+                                            {
+                                                <a href="#" class="wl-toggle link link-primary" title="Show the accounts" aria-expanded="false"
+                                                   onclick="event.preventDefault(); Ranalo.toggleDetail(this);">@p.Accounts.ToString("N0") <em class="icon ni ni-chevron-down"></em></a>
+                                            }
+                                            else
+                                            {
+                                                @p.Accounts.ToString("N0")
+                                            }
+                                        </td>
                                         @if (p.PayeeType == CommissionPayeeType.Collector)
                                         {
                                             <td><span class="text-soft">n/a</span><span class="d-block sub-text">@((CollectionsRules.CollectorShareRate * 100).ToString("0"))% of recoveries</span></td>
@@ -177,6 +192,54 @@
                                             <a href="@PayLink(p, p.MatchedAccounts.Select(m => m.ContractId))" class="btn btn-sm @(p.Payable > 0 ? "btn-primary" : "btn-outline-light btn-white")">@(p.Payable > 0 ? "Pay" : "View")</a>
                                         </td>
                                     </tr>
+                                    @if (p.AccountLines.Count > 0)
+                                    {
+                                        var isAgent = p.PayeeType == CommissionPayeeType.Agent;
+                                        <tr class="wl-detail d-none">
+                                            <td colspan="8" class="wl-accounts-cell">
+                                                <table class="table table-sm mb-0">
+                                                    <thead>
+                                                        <tr>
+                                                            <th>Account</th>
+                                                            @if (!isAgent) { <th>Agent</th> }
+                                                            <th>Started</th>
+                                                            <th class="text-end">Earned</th>
+                                                            <th class="text-end" title="What the customer is behind by">Arrears</th>
+                                                            <th class="text-end">Paid</th>
+                                                            <th class="text-end" title="Earned less arrears less paid, this account on its own">Balance</th>
+                                                            <th></th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody>
+                                                        @foreach (var a in p.AccountLines)
+                                                        {
+                                                            <tr>
+                                                                <td>
+                                                                    <a href="/account-details/@a.AccountId" class="fw-medium">@a.CustomerName</a>
+                                                                    <span class="d-block sub-text">AC @a.AccountId · Contract @a.ContractId</span>
+                                                                    @if (a.NoCommission)
+                                                                    {
+                                                                        <span class="badge badge-dim bg-secondary">No commission · recovering arrears</span>
+                                                                    }
+                                                                    @if (a.InArrears)
+                                                                    {
+                                                                        <span class="badge badge-dim bg-danger">@a.DaysPastLock days past lock</span>
+                                                                    }
+                                                                </td>
+                                                                @if (!isAgent) { <td>@(a.AgentName ?? "No agent")</td> }
+                                                                <td>@a.StartDate.ToString("dd MMM yyyy")</td>
+                                                                <td class="text-end">@a.Earned.ToString("N0")</td>
+                                                                <td class="text-end @(a.Deducted > 0 ? "text-danger" : "text-soft")">@(a.Deducted > 0 ? "(" + a.Deducted.ToString("N0") + ")" : "–")</td>
+                                                                <td class="text-end">@a.Paid.ToString("N0")</td>
+                                                                <td class="text-end fw-medium @(a.Balance < 0 ? "text-danger" : a.Balance > 0 ? "text-success" : "text-soft")">@a.Balance.ToString("N0")</td>
+                                                                <td class="text-end"><a href="@PayLink(p, new[] { a.ContractId })" class="small">Open</a></td>
+                                                            </tr>
+                                                        }
+                                                    </tbody>
+                                                </table>
+                                            </td>
+                                        </tr>
+                                    }
                                 }
                             </tbody>
                         </table>
