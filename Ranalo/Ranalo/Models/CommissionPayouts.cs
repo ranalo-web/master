@@ -35,8 +35,14 @@ namespace Ranalo.Models
         public bool IsSuspended { get; set; }
         public CommissionPool Pool { get; set; } = new();
 
-        // What can be paid today: the pooled Owed, or 0 while suspended.
+        // What can be paid today: the pooled Owed. While suspended, 0 for a
+        // dealer and only the sale commission (upfront) for an agent.
         public decimal Payable { get; set; }
+
+        // Agents, pooled: the sale commission still unpaid (never reduced by
+        // arrears) and the performance commission still unpaid after arrears.
+        public decimal SaleOwed { get; set; }
+        public decimal PerformanceOwed { get; set; }
 
         // Agents: the 50% upfront and 25% bonus still due (before arrears),
         // and how many bonuses are held (past lock date / no WooCommerce order).

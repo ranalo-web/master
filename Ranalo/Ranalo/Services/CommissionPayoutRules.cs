@@ -7,14 +7,19 @@ namespace Ranalo.Services
     //   Default rate = accounts more than 7 days past their lock date
     //   (the dashboards' Arrears tier) / all of the payee's accounts.
     //   (Arrears deductions, by contrast, use the payment shortfall.)
-    //   Above 30% nothing is payable. Commission keeps accruing and becomes
-    //   payable again once the rate is back at 30% or below. A dealer and each
-    //   agent are judged on their own accounts only.
+    //   Above 30% nothing is payable to a dealer, and only the sale commission
+    //   (upfront) to an agent: their performance commission (bonus) is held.
+    //   Commission keeps accruing and becomes payable again once the rate is
+    //   back at 30% or below. A dealer and each agent are judged on their own
+    //   accounts only.
     //
     // Payable
     //   Arrears on every one of the payee's accounts are deducted, not just
     //   the ones being paid: payable = min(the payee's pooled Owed, what is
     //   still unpaid on the accounts selected for the chosen payment type).
+    //   Agents: arrears come off the pooled performance commission only, so
+    //   the upfront still unpaid is always payable, and a bonus payment is
+    //   capped at the pooled bonus left after arrears (PerformanceOwed).
     //
     // Payment type (agents)
     //   Upfront: pays only the 50% upfront still unpaid on each account.
@@ -100,18 +105,63 @@ namespace Ranalo.Services
         // other overpayment) still to be earned back.
         public static decimal PaidAhead(CommissionPool pool) => Math.Max(0, pool.Paid - (pool.Earned - pool.Withheld));
 
+        // Arrears may come off all of a dealer's commission but only off an
+        // agent's performance commission (the bonus part of Earned).
+        public static decimal Deductible(PayoutAccount a) =>
+            a.ArrearsOffBonusOnly ? Math.Max(0, a.Earned - a.Upfront) : a.Earned;
+
+        public static CommissionPool PoolOf(IEnumerable<PayoutAccount> accounts) =>
+            CommissionCalculator.Pool(accounts.Select(a => (a.Earned, a.Deducted, a.Paid, Deductible(a))));
+
+        // Agents: the sale commission (upfront) still unpaid across all their
+        // accounts. Arrears never come off it.
+        public static decimal SaleOwed(IReadOnlyCollection<PayoutAccount> allAccounts) =>
+            Math.Max(0, allAccounts.Sum(a => Math.Min(a.Upfront, a.Earned)) - allAccounts.Sum(a => a.UpfrontPaid));
+
+        // Agents: the performance commission (bonus) still unpaid across all
+        // their accounts, after arrears on any of them.
+        public static decimal PerformanceOwed(IReadOnlyCollection<PayoutAccount> allAccounts)
+        {
+            var pool = PoolOf(allAccounts);
+            return Math.Max(0, allAccounts.Sum(Deductible) - pool.Withheld - allAccounts.Sum(a => a.BonusPaid));
+        }
+
+        // What the payee can be paid now across all their accounts. A
+        // suspended dealer gets nothing; a suspended agent only the upfront.
+        public static decimal PayableNow(IReadOnlyCollection<PayoutAccount> allAccounts, bool isAgent, bool suspended)
+        {
+            var owed = PoolOf(allAccounts).Owed;
+            if (!suspended)
+            {
+                return owed;
+            }
+
+            return isAgent ? Math.Min(owed, SaleOwed(allAccounts)) : 0;
+        }
+
         public static decimal Payable(IReadOnlyCollection<PayoutAccount> allAccounts, IEnumerable<long> selectedContractIds, bool suspended,
             string paymentType = CommissionPart.Commission)
         {
-            if (suspended)
+            var selected = selectedContractIds.ToHashSet();
+            var picked = allAccounts.Where(a => selected.Contains(a.ContractId)).ToList();
+            var owedOverall = PoolOf(allAccounts).Owed;
+
+            if (!CommissionPart.AgentTypes.Contains(paymentType))
             {
-                return 0;
+                return suspended ? 0 : Math.Min(owedOverall, picked.Sum(a => Room(a, paymentType)));
             }
 
-            var selected = selectedContractIds.ToHashSet();
-            var owedOverall = CommissionCalculator.Pool(allAccounts.Select(a => (a.Earned, a.Deducted, a.Paid))).Owed;
-            var selectedRoom = allAccounts.Where(a => selected.Contains(a.ContractId)).Sum(a => Room(a, paymentType));
-            return Math.Min(owedOverall, selectedRoom);
+            // Agents: upfront is never held; the bonus is held while suspended
+            // and only what's left of the pooled bonus after arrears is paid.
+            var upfront = Math.Min(SaleOwed(allAccounts), picked.Sum(UnpaidUpfront));
+            var bonus = suspended ? 0 : Math.Min(PerformanceOwed(allAccounts), picked.Sum(UnpaidBonus));
+            var room = paymentType switch
+            {
+                CommissionPart.Upfront => upfront,
+                CommissionPart.Bonus => bonus,
+                _ => Math.Min(picked.Sum(Unpaid), upfront + bonus),
+            };
+            return Math.Min(owedOverall, room);
         }
 
         public static List<PayoutLine> Allocate(IEnumerable<PayoutAccount> selectedAccounts, decimal amount,
@@ -207,6 +257,9 @@ namespace Ranalo.Services
         public decimal Upfront { get; set; }
         public decimal Deducted { get; set; }
         public decimal Paid { get; set; }
+
+        // Agents: arrears come off the bonus part of Earned only.
+        public bool ArrearsOffBonusOnly { get; set; }
 
         // Of Paid, what was recorded against the bonus; the rest counts
         // toward the upfront (older lines have no part).

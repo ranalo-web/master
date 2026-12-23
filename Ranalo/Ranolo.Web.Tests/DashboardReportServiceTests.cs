@@ -703,7 +703,8 @@ namespace Ranolo.Web.Tests
             Assert.That(result.CompletedContracts[0].CompletedDate, Is.EqualTo("In progress"));
         }
 
-        private static CommissionAccount AgentAccount(long id, int agentId, decimal earned, decimal deducted, decimal paid, double daysPastLock = 0) => new()
+        // bonus = the part of earned that is performance commission (arrears come off it only).
+        private static CommissionAccount AgentAccount(long id, int agentId, decimal earned, decimal deducted, decimal paid, double daysPastLock = 0, decimal bonus = 0) => new()
         {
             AccountId = id,
             ContractId = id.ToString(),
@@ -714,11 +715,16 @@ namespace Ranolo.Web.Tests
             DaysPastLock = daysPastLock,
             Commission = new Ranalo.Services.CommissionBreakdown
             {
-                AgentUpfront = earned,
+                AgentUpfront = earned - bonus,
+                AgentBonus = bonus,
+                AgentBonusEarned = bonus,
+                BonusEarned = bonus > 0,
                 AgentCommission = earned,
                 AgentEarned = earned,
                 AgentArrearsDeducted = deducted,
+                AgentArrearsWithheld = Math.Min(deducted, bonus),
                 AgentPaid = paid,
+                AgentNet = earned - Math.Min(deducted, bonus) - paid,
             },
         };
 
@@ -754,8 +760,10 @@ namespace Ranolo.Web.Tests
                 CommissionAccountsToReturn = new()
                 {
                     AgentAccount(1, 3, 5000m, 0m, 5000m),
-                    AgentAccount(2, 4, 3000m, 0m, 1000m),
-                    // Arrears bigger than this account's own commission: offsets agent 4's other account.
+                    // Upfront 2000 + bonus 1000.
+                    AgentAccount(2, 4, 3000m, 0m, 1000m, bonus: 1000m),
+                    // Behind by 2500 with no bonus of its own: comes off agent 4's
+                    // bonus on account 2, never off either upfront.
                     AgentAccount(3, 4, 1000m, 2500m, 0m),
                 },
             };
@@ -767,27 +775,29 @@ namespace Ranolo.Web.Tests
             Assert.That(result.CommissionSummary.Accounts, Is.EqualTo(3));
             Assert.That(result.CommissionSummary.Earned, Is.EqualTo(9000m));
             Assert.That(result.CommissionSummary.Paid, Is.EqualTo(6000m));
-            // Agent 3 owes 0; agent 4: 4000 earned - 2500 deducted - 1000 paid = 500.
-            Assert.That(result.CommissionSummary.Owed, Is.EqualTo(500m));
-            Assert.That(result.CommissionSummary.Payable, Is.EqualTo(500m));
-            Assert.That(result.CommissionSummary.Withheld, Is.EqualTo(2500m));
+            // Agent 3 owes 0; agent 4: 4000 earned - 1000 withheld (all the bonus) - 1000 paid = 2000.
+            Assert.That(result.CommissionSummary.Owed, Is.EqualTo(2000m));
+            Assert.That(result.CommissionSummary.Payable, Is.EqualTo(2000m));
+            Assert.That(result.CommissionSummary.Withheld, Is.EqualTo(1000m));
 
             Assert.That(result.CommissionAccounts, Has.Count.EqualTo(3));
             Assert.That(result.CommissionAccounts.Single(c => c.AccountId == 1).Status, Is.EqualTo("Paid"));
             Assert.That(result.CommissionAccounts.Single(c => c.AccountId == 2).Status, Is.EqualTo("Owed"));
-            Assert.That(result.CommissionAccounts.Single(c => c.AccountId == 3).Status, Is.EqualTo("Withheld"));
-            Assert.That(result.CommissionAccounts.Single(c => c.AccountId == 3).Net, Is.EqualTo(-1500m));
+            // Account 3 has no bonus to hold: its upfront is owed in full.
+            Assert.That(result.CommissionAccounts.Single(c => c.AccountId == 3).Status, Is.EqualTo("Owed"));
+            Assert.That(result.CommissionAccounts.Single(c => c.AccountId == 3).Net, Is.EqualTo(1000m));
         }
 
         [Test]
-        public async Task GetDealerDashboardAsync_SuspendedAgent_OwedIsHeldNotPayable()
+        public async Task GetDealerDashboardAsync_SuspendedAgent_BonusHeld_UpfrontStillPayable()
         {
             // Agent 5: both accounts 10 days past lock date -> 100% default rate, suspended.
             var fakeRepo = new FakeDashboardReportRepository
             {
                 CommissionAccountsToReturn = new()
                 {
-                    AgentAccount(1, 5, 2000m, 0m, 0m, daysPastLock: 10),
+                    // Upfront 1500 + bonus 500.
+                    AgentAccount(1, 5, 2000m, 0m, 0m, daysPastLock: 10, bonus: 500m),
                     AgentAccount(2, 5, 1000m, 0m, 0m, daysPastLock: 10),
                     AgentAccount(3, 6, 1500m, 0m, 0m),
                 },
@@ -796,13 +806,14 @@ namespace Ranolo.Web.Tests
 
             var result = await service.GetDealerDashboardAsync(dealerId: 42);
 
+            // Agent 5 still gets their 2500 upfront; only the 500 bonus is held.
             Assert.That(result.CommissionSummary.Owed, Is.EqualTo(4500m));
-            Assert.That(result.CommissionSummary.Payable, Is.EqualTo(1500m));
+            Assert.That(result.CommissionSummary.Payable, Is.EqualTo(4000m));
             Assert.That(result.CommissionSummary.SuspendedAgents, Is.EqualTo(1));
-            Assert.That(result.CommissionSummary.HeldSuspended, Is.EqualTo(3000m));
-            Assert.That(result.CommissionOutstanding, Is.EqualTo(1500m));
+            Assert.That(result.CommissionSummary.HeldSuspended, Is.EqualTo(500m));
+            Assert.That(result.CommissionOutstanding, Is.EqualTo(4000m));
             Assert.That(result.AgentsSuspendedCount, Is.EqualTo(1));
-            Assert.That(result.AgentCommissionHeld, Is.EqualTo(3000m));
+            Assert.That(result.AgentCommissionHeld, Is.EqualTo(500m));
         }
 
         [Test]

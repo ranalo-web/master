@@ -152,5 +152,59 @@ namespace Ranolo.Web.Tests
             Assert.That(lines, Is.EqualTo(new[] { new PayoutLine(1, CommissionPart.Upfront, 1_000m), new PayoutLine(2, CommissionPart.Upfront, 500m) }));
             Assert.That(lines.Sum(l => l.Amount), Is.EqualTo(1_500m));
         }
+
+        // An agent account: upfront 2,000, plus a 1,000 bonus when earned.
+        private static PayoutAccount Agent(long id, bool bonus, decimal deducted = 0, decimal paid = 0, decimal bonusPaid = 0) => new()
+        {
+            ContractId = id,
+            StartDate = new DateTime(2026, 9, 1).AddDays(-id),
+            Earned = bonus ? 3_000m : 2_000m,
+            Upfront = 2_000m,
+            Deducted = deducted,
+            Paid = paid,
+            BonusPaid = bonusPaid,
+            ArrearsOffBonusOnly = true,
+        };
+
+        [Test]
+        public void Agent_ArrearsNeverStopTheUpfront()
+        {
+            // Customer behind by 10,000 on a young account: the upfront is still payable.
+            var all = new[] { Agent(1, bonus: false, deducted: 10_000m) };
+
+            Assert.That(CommissionPayoutRules.Payable(all, new long[] { 1 }, false, CommissionPart.Upfront), Is.EqualTo(2_000m));
+            Assert.That(CommissionPayoutRules.PayableNow(all, isAgent: true, suspended: false), Is.EqualTo(2_000m));
+        }
+
+        [Test]
+        public void Agent_BonusPaymentCappedByPooledBonusAfterArrears()
+        {
+            // Account 1: bonus 1,000 earned. Account 2: no bonus yet, behind by 700.
+            var all = new[] { Agent(1, bonus: true, paid: 2_000m), Agent(2, bonus: false, deducted: 700m) };
+
+            Assert.That(CommissionPayoutRules.PerformanceOwed(all), Is.EqualTo(300m));
+            Assert.That(CommissionPayoutRules.Payable(all, new long[] { 1 }, false, CommissionPart.Bonus), Is.EqualTo(300m));
+            Assert.That(CommissionPayoutRules.Payable(all, new long[] { 1, 2 }, false, CommissionPart.Auto), Is.EqualTo(2_300m));
+        }
+
+        [Test]
+        public void Agent_Suspended_OnlyTheUpfrontIsPayable()
+        {
+            var all = new[] { Agent(1, bonus: true), Agent(2, bonus: false) };
+
+            Assert.That(CommissionPayoutRules.PayableNow(all, isAgent: true, suspended: true), Is.EqualTo(4_000m));
+            Assert.That(CommissionPayoutRules.Payable(all, new long[] { 1, 2 }, true, CommissionPart.Upfront), Is.EqualTo(4_000m));
+            Assert.That(CommissionPayoutRules.Payable(all, new long[] { 1, 2 }, true, CommissionPart.Bonus), Is.EqualTo(0m));
+            Assert.That(CommissionPayoutRules.Payable(all, new long[] { 1, 2 }, true, CommissionPart.Auto), Is.EqualTo(4_000m));
+            Assert.That(CommissionPayoutRules.Allocate(all, 4_000m, CommissionPart.Auto).All(l => l.Part == CommissionPart.Upfront), Is.True);
+        }
+
+        [Test]
+        public void Dealer_Suspended_NothingPayable()
+        {
+            var all = new[] { Acc(1, 2_000m) };
+            Assert.That(CommissionPayoutRules.PayableNow(all, isAgent: false, suspended: true), Is.EqualTo(0m));
+            Assert.That(CommissionPayoutRules.Payable(all, new long[] { 1 }, true), Is.EqualTo(0m));
+        }
     }
 }

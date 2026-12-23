@@ -48,6 +48,7 @@ namespace Ranalo.Services
                 Upfront = isAgent ? c.AgentUpfront : c.DealerCommission ?? 0,
                 Deducted = isAgent ? c.AgentArrearsDeducted : c.DealerArrearsDeducted,
                 Paid = isAgent ? c.AgentPaid : c.DealerPaid,
+                ArrearsOffBonusOnly = isAgent,
                 BonusPaid = isAgent && !c.NoCommission ? a.AgentBonusPaid : 0,
             };
         }
@@ -81,7 +82,9 @@ namespace Ranalo.Services
                 DefaultRatePct = rate,
                 IsSuspended = suspended,
                 Pool = pool,
-                Payable = suspended ? 0 : pool.Owed,
+                Payable = CommissionPayoutRules.PayableNow(payout, isAgent, suspended),
+                SaleOwed = isAgent ? CommissionPayoutRules.SaleOwed(payout) : 0,
+                PerformanceOwed = isAgent ? CommissionPayoutRules.PerformanceOwed(payout) : 0,
                 UpfrontDue = isAgent ? payout.Sum(CommissionPayoutRules.UnpaidUpfront) : 0,
                 BonusDue = isAgent ? payout.Sum(CommissionPayoutRules.UnpaidBonus) : 0,
                 BonusHeldCount = isAgent ? accounts.Count(a => a.Commission.BonusAtRisk) : 0,
