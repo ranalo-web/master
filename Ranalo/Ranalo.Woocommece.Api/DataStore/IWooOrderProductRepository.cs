@@ -14,6 +14,8 @@ namespace Ranalo.Woocommece.Api.DataStore
         Task InsertNextOfKinAsync(Contact nextOfKin);
         Task InsertNextOfKin2Async(Contact nextOfKin);
         Task<List<ContractCreateDto>> GetContractEligibleOrders();
+        // Every order carrying this deposit code (DepositCodeSharingRule).
+        Task<List<Ranalo.Woocommece.Api.Services.OrderWithCode>> GetOrdersWithDepositCodeAsync(string mpesaCode);
         Task<ContractCreateDto?> GetContractEligibleOrder(long orderId);
         Task<List<ContractCreateDto>> GetContractEligibleOrdersForAccount(long accountNo);
     }

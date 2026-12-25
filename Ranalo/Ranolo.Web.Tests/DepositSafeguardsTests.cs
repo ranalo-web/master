@@ -6,6 +6,41 @@ namespace Ranolo.Web.Tests
     public class DepositCodeGuardTests
     {
         [Test]
+        public void Refused_is_the_websites_code_only_when_the_app_kept_another()
+        {
+            Assert.That(DepositCodeGuard.Refused("QKOBBBBB02", "QKOAAAAA01"), Is.EqualTo("QKOAAAAA01"));
+            Assert.That(DepositCodeGuard.Refused("QKOBBBBB02", " qkobbbbb02 "), Is.Null, "they agree");
+            Assert.That(DepositCodeGuard.Refused("QKOBBBBB02", null), Is.Null, "website sent none");
+            Assert.That(DepositCodeGuard.Refused(null, "QKOAAAAA01"), Is.EqualTo("QKOAAAAA01"));
+        }
+
+        [Test]
+        public void Received_code_is_not_replaced_by_another_customers_payment()
+        {
+            // 24 Dec 2026: Customer C's order 20504 held her own deposit QKOBBBBB02 and
+            // was edited to Customer A's QKOAAAAA01, paid to his ID, not hers.
+            Assert.That(DepositCodeGuard.CodeToSave("QKOBBBBB02", "QKOAAAAA01", true, true, incomingOnApplicantsId: false),
+                Is.EqualTo("QKOBBBBB02"));
+        }
+
+        [Test]
+        public void A_correction_to_the_customers_own_payment_is_taken()
+        {
+            // The fix that same night: Customer C's order corrected back to her own deposit.
+            Assert.That(DepositCodeGuard.CodeToSave("QKOAAAAA01", "QKOBBBBB02", true, true, incomingOnApplicantsId: true),
+                Is.EqualTo("QKOBBBBB02"));
+        }
+
+        [Test]
+        public void Without_a_received_code_the_website_still_wins()
+        {
+            // Nothing to protect: the code is saved, and the contract and
+            // enrolment checks stop it going any further.
+            Assert.That(DepositCodeGuard.CodeToSave(null, "QKOCCCCC03", false, true, incomingOnApplicantsId: false),
+                Is.EqualTo("QKOCCCCC03"));
+        }
+
+        [Test]
         public void Received_code_is_kept_over_one_nobody_paid()
         {
             // Order 19928: enrolled with UJPEOBI5XU found, later held UJPEOB15XU.

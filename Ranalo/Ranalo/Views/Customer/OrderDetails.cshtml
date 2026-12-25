@@ -380,6 +380,23 @@
                         </div>
 
                         <div class="nk-block">
+                            @* Everyone who opens the order (set in CustomerController): why the
+                               deposit checks hold it. Admins and approvers get the full story;
+                               dealers and agents get what to fix, with no other customer's details. *@
+                            @{ var depositWarnings = ViewBag.DepositWarnings as List<string>; }
+                            @if (depositWarnings is { Count: > 0 })
+                            {
+                                <div class="alert alert-danger alert-icon mb-3" id="deposit-warnings">
+                                    <em class="icon ni ni-alert-circle"></em>
+                                    <strong>Check this order's deposit before going further</strong>
+                                    <ul class="mb-0 mt-1 ps-3">
+                                        @foreach (var w in depositWarnings)
+                                        {
+                                            <li>@w</li>
+                                        }
+                                    </ul>
+                                </div>
+                            }
                             @if (ViewBag.IsDealer == false)
                             {
                                 var screening = ViewBag.Screening as OrderScreening;

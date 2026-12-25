@@ -200,6 +200,8 @@ namespace Ranolo.Web.Tests
             public Task UpdateDevicesToDatabaseAsync(List<Device> groupedRecords) => throw new NotImplementedException();
             public Task<int> AddContractAsync(ContractInfo contract) => throw new NotImplementedException();
             public Task UpdateOrderContract(long orderId, int contractId) => throw new NotImplementedException();
+            public Task<List<long>> GetOrdersOnContractAsync(int contractId) => throw new NotImplementedException();
+            public Task<DateTime?> GetContractCreatedAsync(int contractId) => throw new NotImplementedException();
             public Task SaveDeviceToDatabaseAsync(Device device) => throw new NotImplementedException();
             public Task<Device?> GetDeviceByAccountId(long accountId) => throw new NotImplementedException();
         }

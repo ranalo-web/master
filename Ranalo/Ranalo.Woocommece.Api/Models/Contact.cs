@@ -18,6 +18,12 @@
         public long OrderId { get; set; }
         public string MpesaDepositRef { get; set; }
         public string AccountNo { get; set; }
+        // The national ID on the application (Woo_Orders.NationalId): the
+        // deposit must have been paid to it for an automatic contract.
+        public string? NationalId { get; set; }
+        // When the order came in (Woo_Orders.DateCreated, Kenya time); null
+        // for a contract an admin adds by hand (ContractLinkRule).
+        public DateTime? OrderCreated { get; set; }
         public decimal TotalAmount { get; set; }
         public string FirstName { get; set; }
         public decimal TermInMonths { get; set; } = 12.00000m;

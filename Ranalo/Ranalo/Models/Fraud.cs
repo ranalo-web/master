@@ -13,6 +13,10 @@ namespace Ranalo.Models
         public const string PhoneMultiId = "PHONE_MULTI_ID";
         public const string NextOfKinShared = "NOK_SHARED";
         public const string DepositRefReused = "DEPOSIT_REF_REUSED";
+        public const string DepositNotOnId = "DEPOSIT_NOT_ON_ID";
+        public const string ContractShared = "CONTRACT_SHARED";
+        public const string DepositRefused = "DEPOSIT_REFUSED";
+        public const string HeldOlderContract = "HELD_OLDER_CONTRACT";
     }
 
     public static class FraudReviewStatus
@@ -67,6 +71,17 @@ namespace Ranalo.Models
         public int? DealerId { get; set; }          // the dealer of that account's device
         public string? DealerName { get; set; }
         public long? AgentUserId { get; set; }      // the account's assigned agent
+        // The account the deposit code was paid to (after Assign Payments),
+        // device or not; null when the code hasn't been received.
+        public string? DepositPaidTo { get; set; }
+        public int? ContractId { get; set; }
+        // A website code the sync refused (Database/Deposits/001).
+        public string? RefusedDepositRef { get; set; }
+        // No contract yet: the open contract already on the account the
+        // deposit was paid to, and whether another order holds it.
+        public int? OpenContractId { get; set; }
+        public DateTime? OpenContractCreated { get; set; }
+        public bool OpenContractHasOtherOrder { get; set; }
     }
 
     public class FraudNextOfKinRow

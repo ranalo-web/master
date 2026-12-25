@@ -67,8 +67,12 @@ namespace Ranalo.Woocommece.Api.Services
                     var existingOrder = await _wooOrderRepository.GetByOrderIdAsync(order.OrderID);
                     if (existingOrder != null)
                     {
-                        order.MpesaDepositRef = await DepositCodeToSaveAsync(existingOrder.MpesaDepositRef, order.MpesaDepositRef);
+                        var websiteCode = order.MpesaDepositRef;
+                        order.MpesaDepositRef = await DepositCodeToSaveAsync(existingOrder.MpesaDepositRef, websiteCode, order.NationalId);
                         await _wooOrderRepository.UpdateAsync(order);
+                        // Kept the old code: remember the website's, so the order page can say why they differ.
+                        await _wooOrderRepository.SetRefusedDepositAsync(order.OrderID,
+                            DepositCodeGuard.Refused(order.MpesaDepositRef, websiteCode));
                         continue;
                     }
 
@@ -82,7 +86,14 @@ namespace Ranalo.Woocommece.Api.Services
                         {
                             // Honour Assign Payments over the typed account.
                             account.AccountNo = await _wooOrderRepository.GetPaymentAccountNoAsync(order.MpesaDepositRef) ?? account.AccountNo;
-                            await DoCreateContractInfo(order, account, RepaymentTerms.TermOrDefault(order.TermInMonths));
+                            // Only on the national ID on the application (DepositAccountRule),
+                            // from a code no other customer's order carries (DepositCodeSharingRule).
+                            var held = DepositCodeSharingRule.Blocks(
+                                await _wooOrderProductRepository.GetOrdersWithDepositCodeAsync(order.MpesaDepositRef), order.OrderID, order.NationalId, account.AccountNo);
+                            if (DepositAccountRule.Matches(order.NationalId, account.AccountNo) && !held)
+                            {
+                                await DoCreateContractInfo(order, account, RepaymentTerms.TermOrDefault(order.TermInMonths));
+                            }
                         }
                     }
                     
@@ -173,7 +184,7 @@ namespace Ranalo.Woocommece.Api.Services
 
             foreach (var order in eligible)
             {
-                if (string.IsNullOrEmpty(order.FirstName))
+                if (string.IsNullOrEmpty(order.FirstName) || !await AutoContractAllowedAsync(order))
                 {
                     continue;
                 }
@@ -187,8 +198,8 @@ namespace Ranalo.Woocommece.Api.Services
         }
 
         // See DepositCodeGuard: a received deposit code isn't replaced by one
-        // that isn't.
-        private async Task<string?> DepositCodeToSaveAsync(string? existing, string? incoming)
+        // that isn't, nor by another customer's payment.
+        private async Task<string?> DepositCodeToSaveAsync(string? existing, string? incoming, string? nationalId)
         {
             if (DepositCodeGuard.Same(existing, incoming))
             {
@@ -197,9 +208,12 @@ namespace Ranalo.Woocommece.Api.Services
 
             var existingReceived = !string.IsNullOrWhiteSpace(existing)
                 && await _wooOrderRepository.GetAccountDetailsByMpesa(existing.Trim()) != null;
-            var incomingReceived = !string.IsNullOrWhiteSpace(incoming)
-                && await _wooOrderRepository.GetAccountDetailsByMpesa(incoming.Trim()) != null;
-            return DepositCodeGuard.CodeToSave(existing, incoming, existingReceived, incomingReceived);
+            var incomingAccount = string.IsNullOrWhiteSpace(incoming)
+                ? null
+                : await _wooOrderRepository.GetPaymentAccountNoAsync(incoming.Trim());
+            var incomingReceived = incomingAccount != null;
+            return DepositCodeGuard.CodeToSave(existing, incoming, existingReceived, incomingReceived,
+                DepositAccountRule.Matches(nationalId, incomingAccount));
         }
 
         // As soon as an enrolment is approved: that order's contract, if it
@@ -208,8 +222,19 @@ namespace Ranalo.Woocommece.Api.Services
         public async Task<bool> CreateContractForOrderAsync(long orderId)
         {
             var order = await _wooOrderProductRepository.GetContractEligibleOrder(orderId);
-            return order != null && !string.IsNullOrEmpty(order.FirstName) && await CreateContractSingle(order);
+            return order != null && !string.IsNullOrEmpty(order.FirstName) && await AutoContractAllowedAsync(order) && await CreateContractSingle(order);
         }
+
+        // Automatic contracts only go on the national ID on the application
+        // (DepositAccountRule), from a deposit code no other customer's
+        // active order carries (DepositCodeSharingRule). An admin adding a
+        // contract by hand (ContractController) calls CreateContractSingle
+        // directly and isn't held to these.
+        private async Task<bool> AutoContractAllowedAsync(ContractCreateDto order) =>
+            DepositAccountRule.Matches(order.NationalId, order.AccountNo)
+            && (string.IsNullOrWhiteSpace(order.MpesaDepositRef)
+                || !DepositCodeSharingRule.Blocks(
+                    await _wooOrderProductRepository.GetOrdersWithDepositCodeAsync(order.MpesaDepositRef), order.OrderId, order.NationalId, order.AccountNo));
 
         // As soon as a payment comes in or is assigned to an account: any
         // order of that account's that now qualifies.
@@ -218,7 +243,7 @@ namespace Ranalo.Woocommece.Api.Services
             var accountsNos = new List<string>();
             foreach (var order in await _wooOrderProductRepository.GetContractEligibleOrdersForAccount(accountNo))
             {
-                if (!string.IsNullOrEmpty(order.FirstName) && await CreateContractSingle(order))
+                if (!string.IsNullOrEmpty(order.FirstName) && await AutoContractAllowedAsync(order) && await CreateContractSingle(order))
                 {
                     accountsNos.Add(order.AccountNo);
                 }
@@ -267,6 +292,14 @@ namespace Ranalo.Woocommece.Api.Services
 
             var contractId = await _kosePaymentsRepository.AddContractAsync(contract);
             if (contractId == 0)
+            {
+                return false;
+            }
+
+            // The account's open contract may be another order's, or older
+            // than this order: never put this order on it (ContractLinkRule).
+            if (!ContractLinkRule.MayLink(await _kosePaymentsRepository.GetOrdersOnContractAsync(contractId), order.OrderId,
+                    await _kosePaymentsRepository.GetContractCreatedAsync(contractId), order.OrderCreated))
             {
                 return false;
             }

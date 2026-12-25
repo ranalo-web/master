@@ -709,6 +709,56 @@ namespace Ranolo.Web.Tests
         }
 
         [Test]
+        public async Task DepositCode_OnAnotherCustomersOrder_OwnerGoesAhead()
+        {
+            // 24 Dec 2026: Customer A's deposit (paid to his ID) sat on Customer C
+            // Customer C's order too. Customer A's own order can still be enrolled.
+            _repo.OrderCodes[5001] = "QWE123";
+            _repo.OrderCodes[5002] = "QWE123";
+            _repo.OrdersWithCodes.Add(new Ranalo.Woocommece.Api.Services.OrderWithCode(5001, "30111222", "approved"));
+            _repo.OrdersWithCodes.Add(new Ranalo.Woocommece.Api.Services.OrderWithCode(5002, "30000002", "approved"));
+            var order = Order();
+            order.NationalId = "30111222";
+
+            var r = await _service.EvaluateAsync(Enrolment(), order, UserRole.Approver, null);
+
+            Assert.That(r.Errors, Is.Empty);
+        }
+
+        [Test]
+        public async Task DepositCode_PaidToAnotherCustomer_OnTwoOrders_BlocksThisOne()
+        {
+            // The same, from the wrong order's side: the payment went to 30000002.
+            _repo.Payments.Clear();
+            _repo.Payments.Add(new DepositPayment("QWE123", "30000002", 5000m));
+            _repo.OrderCodes[5001] = "QWE123";
+            _repo.OrderCodes[5002] = "QWE123";
+            _repo.OrdersWithCodes.Add(new Ranalo.Woocommece.Api.Services.OrderWithCode(5001, "30111222", "approved"));
+            _repo.OrdersWithCodes.Add(new Ranalo.Woocommece.Api.Services.OrderWithCode(5002, "30000002", "approved"));
+            var order = Order();
+            order.NationalId = "30111222";
+
+            var r = await _service.EvaluateAsync(Enrolment(), order, UserRole.Admin, null);
+
+            Assert.That(r.Errors, Has.Some.Contains("also on order #5002 for another customer"));
+        }
+
+        [Test]
+        public async Task DepositCode_OnTheSameCustomersDoubleOrder_DoesNotBlock()
+        {
+            _repo.OrderCodes[5001] = "QWE123";
+            _repo.OrderCodes[5000] = "QWE123";
+            _repo.OrdersWithCodes.Add(new Ranalo.Woocommece.Api.Services.OrderWithCode(5000, "30111222", "approval-waiting"));
+            _repo.OrdersWithCodes.Add(new Ranalo.Woocommece.Api.Services.OrderWithCode(5001, "30111222", "approved"));
+            var order = Order();
+            order.NationalId = "30111222";
+
+            var r = await _service.EvaluateAsync(Enrolment(), order, UserRole.Approver, null);
+
+            Assert.That(r.Errors, Is.Empty);
+        }
+
+        [Test]
         public async Task EmptyKeywordTable_UsesDefaults()
         {
             Assert.That(_repo.Keywords, Is.Empty);

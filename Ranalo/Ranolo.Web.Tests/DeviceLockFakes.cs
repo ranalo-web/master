@@ -78,6 +78,8 @@ namespace Ranolo.Web.Tests
         public Task UpdateDevicesToDatabaseAsync(List<Device> groupedRecords) => throw new NotImplementedException();
         public Task<int> AddContractAsync(ContractInfo contract) => throw new NotImplementedException();
         public Task UpdateOrderContract(long orderId, int contractId) => throw new NotImplementedException();
+        public Task<List<long>> GetOrdersOnContractAsync(int contractId) => throw new NotImplementedException();
+        public Task<DateTime?> GetContractCreatedAsync(int contractId) => throw new NotImplementedException();
     }
 
     public sealed class FakePayTrigger : IPayTriggerClient
@@ -180,6 +182,16 @@ namespace Ranolo.Web.Tests
 
         public Task<List<DepositPayment>> GetPaymentsByMpesaCodeAsync(string mpesaCode) =>
             Task.FromResult(Payments.Where(p => p.MpesaCode == mpesaCode.Trim()).ToList());
+
+        public List<Ranalo.Woocommece.Api.Services.OrderWithCode> OrdersWithCodes { get; } = new();
+        public Dictionary<long, string> OrderCodes { get; } = new();
+        public Task<string?> GetDepositPaidToAsync(string mpesaCode) =>
+            Task.FromResult(Payments.FirstOrDefault(p => p.MpesaCode == mpesaCode.Trim())?.AccountNo);
+        public Task<List<Ranalo.Services.RelatedOrder>> GetRelatedOrdersAsync(long orderId) => throw new NotImplementedException();
+        public Task<string?> GetRefusedDepositAsync(long orderId) => throw new NotImplementedException();
+        public Task<Ranalo.Services.OpenContractOnAccount?> GetOpenContractOnAccountAsync(string accountNo) => throw new NotImplementedException();
+        public Task<List<Ranalo.Woocommece.Api.Services.OrderWithCode>> GetOrdersWithDepositCodeAsync(string mpesaCode) =>
+            Task.FromResult(OrdersWithCodes.Where(o => OrderCodes.GetValueOrDefault(o.OrderId) == mpesaCode.Trim()).ToList());
 
         public Task<List<string>> GetOrderProductNamesAsync(long orderId) =>
             Task.FromResult(Products.GetValueOrDefault(orderId) ?? new List<string>());

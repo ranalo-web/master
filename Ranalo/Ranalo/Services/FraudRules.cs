@@ -25,6 +25,11 @@ namespace Ranalo.Services
     //                         has an open contract for a different customer.
     //   IMEI / phone / M-Pesa deposit code shared by different ID numbers.
     //   Next of kin phone or ID number shared by 3+ different customers.
+    //   Deposit not on the ID  (orders from 1 Oct 2026) the deposit code was
+    //                         paid to an account that isn't the order's ID.
+    //   Contract shared       one contract holds orders of different IDs.
+    // Both from 24 Dec 2026: Customer A's order carried Customer B's
+    // repayment code and was put on Customer B's contract 102.
     public static class FraudRules
     {
         public const int DepositOnlyMinDays = 14;
@@ -46,6 +51,14 @@ namespace Ranalo.Services
                 "One customer phone number is on orders with different ID numbers.", true),
             new FraudCheckInfo(FraudCheckCodes.DepositRefReused, "Deposit code reused",
                 "The same M-Pesa deposit code is on orders with different ID numbers.", true),
+            new FraudCheckInfo(FraudCheckCodes.DepositNotOnId, "Deposit not on the ID",
+                "The order's M-Pesa deposit was paid to an account that isn't the customer's ID number (orders from 1 Oct 2026).", true),
+            new FraudCheckInfo(FraudCheckCodes.ContractShared, "Contract shared",
+                "One contract holds orders for different ID numbers: one of them is on the wrong contract.", true),
+            new FraudCheckInfo(FraudCheckCodes.DepositRefused, "Website code refused",
+                "The website has a different M-Pesa code on the order, which the app refused: it was paid to another account or never received.", true),
+            new FraudCheckInfo(FraudCheckCodes.HeldOlderContract, "Held: older contract on the account",
+                "The deposit went to an account that already has an older open contract, so no contract was set up for this order (orders from 1 Oct 2026).", true),
             new FraudCheckInfo(FraudCheckCodes.NextOfKinShared, "Shared next of kin",
                 $"The same next-of-kin phone or ID number is given by {NextOfKinMinCustomers}+ different customers.", false),
             new FraudCheckInfo(FraudCheckCodes.LockOverdue, "Lock overdue, unlocked",
@@ -119,7 +132,97 @@ namespace Ranalo.Services
             flags.AddRange(SharedDetail(FraudCheckCodes.PhoneMultiId, "Phone", orderList, o => NormalizePhone(o.Phone)));
             flags.AddRange(SharedDetail(FraudCheckCodes.DepositRefReused, "Deposit code", orderList, o => NormalizeMpesaRef(o.MpesaDepositRef)));
             flags.AddRange(SharedNextOfKin(orderList, nextOfKin));
+            flags.AddRange(DepositNotOnId(orderList));
+            flags.AddRange(SharedContract(orderList));
+            flags.AddRange(DepositRefused(orderList));
+            flags.AddRange(HeldOlderContract(orderList));
             return flags;
+        }
+
+        // Before October 2026 Nuovo customers paid deposits to their device
+        // number, so older orders would all show (407 of them on 25 Dec 2026).
+        public static readonly DateTime DepositOnIdSince = new(2026, 10, 1);
+
+        private static IEnumerable<FraudFlag> DepositNotOnId(List<FraudOrderRow> orders)
+        {
+            foreach (var o in orders)
+            {
+                var code = NormalizeMpesaRef(o.MpesaDepositRef);
+                if (o.DateCreated < DepositOnIdSince || code == null || string.IsNullOrWhiteSpace(o.DepositPaidTo)
+                    || Ranalo.Woocommece.Api.Services.DepositAccountRule.Matches(o.NationalId, o.DepositPaidTo))
+                {
+                    continue;
+                }
+
+                yield return new FraudFlag
+                {
+                    CheckCode = FraudCheckCodes.DepositNotOnId,
+                    SubjectKey = "order:" + o.OrderId.ToString(CultureInfo.InvariantCulture),
+                    AccountNo = o.AccountNo,
+                    OrderIds = new List<long> { o.OrderId },
+                    CustomerName = o.CustomerName,
+                    DealerId = o.DealerId,
+                    DealerName = o.DealerName ?? o.DealerRef,
+                    Evidence = $"Order {o.OrderId} ({o.Status}, ID {o.NationalId}): deposit {code} was paid to account {o.DepositPaidTo.Trim()}, not the customer's ID.",
+                    FlaggedOn = o.DateCreated,
+                };
+            }
+        }
+
+        private static FraudFlag OrderFlag(string code, FraudOrderRow o, string evidence) => new()
+        {
+            CheckCode = code,
+            SubjectKey = "order:" + o.OrderId.ToString(CultureInfo.InvariantCulture),
+            AccountNo = o.AccountNo,
+            OrderIds = new List<long> { o.OrderId },
+            CustomerName = o.CustomerName,
+            DealerId = o.DealerId,
+            DealerName = o.DealerName ?? o.DealerRef,
+            Evidence = evidence,
+            FlaggedOn = o.DateCreated,
+        };
+
+        private static IEnumerable<FraudFlag> DepositRefused(List<FraudOrderRow> orders) =>
+            orders.Where(o => !string.IsNullOrWhiteSpace(o.RefusedDepositRef))
+                .Select(o => OrderFlag(FraudCheckCodes.DepositRefused, o,
+                    $"Order {o.OrderId} ({o.Status}, ID {o.NationalId}): the website has {o.RefusedDepositRef!.Trim()}, "
+                    + $"the app kept {(string.IsNullOrWhiteSpace(o.MpesaDepositRef) ? "no code" : o.MpesaDepositRef.Trim())}."));
+
+        private static IEnumerable<FraudFlag> HeldOlderContract(List<FraudOrderRow> orders)
+        {
+            foreach (var o in orders)
+            {
+                if (o.DateCreated < DepositOnIdSince || o.ContractId.HasValue || o.OpenContractId is not int contractId
+                    || !Ranalo.Woocommece.Api.Services.DepositAccountRule.Matches(o.NationalId, o.DepositPaidTo))
+                {
+                    continue;
+                }
+
+                var ordersOnIt = o.OpenContractHasOtherOrder ? new long[] { -1 } : Array.Empty<long>();
+                if (Ranalo.Woocommece.Api.Services.ContractLinkRule.MayLink(ordersOnIt, o.OrderId, o.OpenContractCreated, o.DateCreated))
+                {
+                    continue;
+                }
+
+                yield return OrderFlag(FraudCheckCodes.HeldOlderContract, o,
+                    $"Order {o.OrderId} ({o.Status}, ID {o.NationalId}): deposit paid to {o.DepositPaidTo!.Trim()}, which already has open contract {contractId}"
+                    + (o.OpenContractHasOtherOrder ? " (another order's)" : "") + ". Second phone? Move the deposit to the customer's second account.");
+            }
+        }
+
+        private static IEnumerable<FraudFlag> SharedContract(List<FraudOrderRow> orders)
+        {
+            foreach (var group in orders.Where(o => o.ContractId.HasValue).GroupBy(o => o.ContractId!.Value))
+            {
+                var groupOrders = group.OrderBy(o => o.DateCreated).ToList();
+                var ids = groupOrders.Select(CustomerKey).Distinct().ToList();
+                if (ids.Count < 2) continue;
+
+                yield return GroupFlag(FraudCheckCodes.ContractShared, "contract:" + group.Key.ToString(CultureInfo.InvariantCulture),
+                    $"Contract {group.Key} holds {groupOrders.Count} orders with {ids.Count} different ID numbers: "
+                    + string.Join("; ", groupOrders.Select(Describe)) + ".",
+                    groupOrders);
+            }
         }
 
         private static IEnumerable<FraudFlag> AccountChecks(IEnumerable<FraudContractRow> contracts, DateTime today)

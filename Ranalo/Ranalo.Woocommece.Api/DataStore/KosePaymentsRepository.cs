@@ -499,6 +499,14 @@ namespace Ranalo.Woocommece.Api.DataStore
             return await _db.ExecuteScalarAsync<int>(sql, contract);
         }
 
+        public async Task<List<long>> GetOrdersOnContractAsync(int contractId) =>
+            (await _db.QueryAsync<long>("SELECT OrderID FROM Woo_Orders WHERE ContractId = @ContractId",
+                new { ContractId = contractId })).ToList();
+
+        public async Task<DateTime?> GetContractCreatedAsync(int contractId) =>
+            await _db.QueryFirstOrDefaultAsync<DateTime?>("SELECT Created FROM Contract_Info WHERE ContractID = @ContractId",
+                new { ContractId = contractId });
+
         public async Task UpdateOrderContract(long orderId, int contractId)
         {
             var sql = @"UPDATE Woo_Orders SET [ContractId] = @ContractId WHERE [OrderID] = @OrderId";

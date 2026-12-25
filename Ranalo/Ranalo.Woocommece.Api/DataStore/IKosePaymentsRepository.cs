@@ -18,6 +18,10 @@ namespace Ranalo.Woocommece.Api.DataStore
 
         Task<int> AddContractAsync(ContractInfo contract);
         Task UpdateOrderContract(long orderId, int contractId);
+        // The Woo order numbers linked to a contract (ContractLinkRule).
+        Task<List<long>> GetOrdersOnContractAsync(int contractId);
+        // Contract_Info.Created (UTC), null on old contracts (ContractLinkRule).
+        Task<DateTime?> GetContractCreatedAsync(int contractId);
         Task SaveDeviceToDatabaseAsync(Device device);
         Task UpdateDeviceToDatabaseAsync(Device device);
 

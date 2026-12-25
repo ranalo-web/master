@@ -11,11 +11,14 @@ namespace Ranalo.Controllers
         private readonly IApplicationReportService _applicationReportService;
         private readonly IUserService _userService;
         private readonly ICustomerScreeningService _screening;
-        public CustomerController(IApplicationReportService applicationReportService, IUserService userService, ICustomerScreeningService screening)
+        private readonly Ranalo.DataStore.IDeviceLockRepository _deviceLock;
+        public CustomerController(IApplicationReportService applicationReportService, IUserService userService, ICustomerScreeningService screening,
+            Ranalo.DataStore.IDeviceLockRepository deviceLock)
         {
             _applicationReportService = applicationReportService;
             _userService = userService;
             _screening = screening;
+            _deviceLock = deviceLock;
         }
 
         [Route("order-details/{orderId:int}")]
@@ -59,9 +62,20 @@ namespace Ranalo.Controllers
             }
 
             // Screening calls, for approvers and admins on a real order.
-            if (customerDetails.OrderID > 0 && settings.RoleId is UserRole.Admin or UserRole.Approver)
+            if (customerDetails.OrderID > 0)
             {
                 ViewBag.Screening = await _screening.GetOrderScreeningAsync(orderId, customerDetails.DateCreated);
+
+                // Why the deposit checks hold this order (OrderDepositWarnings).
+                var code = customerDetails.MpesaDepositRef;
+                var paidTo = string.IsNullOrWhiteSpace(code) ? null : await _deviceLock.GetDepositPaidToAsync(code);
+                var refused = await _deviceLock.GetRefusedDepositAsync(customerDetails.OrderID);
+                ViewBag.DepositWarnings = OrderDepositWarnings.For(customerDetails.OrderID, customerDetails.NationalId, code, paidTo,
+                    await _deviceLock.GetRelatedOrdersAsync(customerDetails.OrderID),
+                    refused, string.IsNullOrWhiteSpace(refused) ? null : await _deviceLock.GetDepositPaidToAsync(refused),
+                    paidTo == null ? null : await _deviceLock.GetOpenContractOnAccountAsync(paidTo),
+                    customerDetails.DateCreated,
+                    staff: settings.RoleId is UserRole.Admin or UserRole.Approver);
             }
 
             return View(customerDetails);

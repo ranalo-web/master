@@ -52,7 +52,7 @@ namespace Ranalo.Services.DeviceLock
 
             if (onNuovo)
             {
-                await CheckDepositAsync(outcome, enrolment, order, accountNo: null);
+                await CheckDepositAsync(outcome, enrolment, order, accountNo: null, actorRole);
                 if (!string.IsNullOrWhiteSpace(order.DealerRef))
                 {
                     outcome.OrderDealerId = await _repository.GetDealerIdByReferenceAsync(order.DealerRef);
@@ -68,7 +68,7 @@ namespace Ranalo.Services.DeviceLock
             }
 
             await CheckBrandAsync(outcome, enrolment, order, actorRole, overrideBrand);
-            await CheckDepositAsync(outcome, enrolment, order, enrolment.AccountId.ToString());
+            await CheckDepositAsync(outcome, enrolment, order, enrolment.AccountId.ToString(), actorRole);
 
             if (!string.IsNullOrWhiteSpace(order.DealerRef))
             {
@@ -132,7 +132,7 @@ namespace Ranalo.Services.DeviceLock
             outcome.BrandError = check.Error;
         }
 
-        private async Task CheckDepositAsync(EnrolmentCheckOutcome outcome, Enrolment enrolment, CustomerDetails order, string? accountNo)
+        private async Task CheckDepositAsync(EnrolmentCheckOutcome outcome, Enrolment enrolment, CustomerDetails order, string? accountNo, UserRole actorRole)
         {
             var dailySalePrice = await _repository.GetOrderDailySalePriceAsync(order.OrderID);
             var wooDeposit = await _repository.GetOrderDepositAmountAsync(order.OrderID);
@@ -148,6 +148,22 @@ namespace Ranalo.Services.DeviceLock
             if (outcome.Deposit.Blocks)
             {
                 outcome.Errors.Add(outcome.Deposit.Message!);
+            }
+
+            // One deposit, one customer (DepositCodeSharingRule): the order
+            // whose ID the payment went into goes ahead, the others are held.
+            if (depositCode != null)
+            {
+                var withCode = await _repository.GetOrdersWithDepositCodeAsync(depositCode);
+                var shared = Ranalo.Woocommece.Api.Services.DepositCodeSharingRule.OtherCustomersOrders(withCode, order.OrderID, order.NationalId);
+                if (shared.Count > 0 && Ranalo.Woocommece.Api.Services.DepositCodeSharingRule.Blocks(
+                        withCode, order.OrderID, order.NationalId, await _repository.GetDepositPaidToAsync(depositCode)))
+                {
+                    // Dealers and agents never see the other customer's order.
+                    outcome.Errors.Add(actorRole is UserRole.Admin or UserRole.Approver
+                        ? $"The deposit M-Pesa code {depositCode} is also on order {string.Join(", ", shared.Select(o => "#" + o))} for another customer, and it wasn't paid to this customer's ID. Check which order it really belongs to and correct the code before enrolling."
+                        : $"The deposit M-Pesa code {depositCode} is also on another customer's order, and it wasn't paid to this customer's ID. Check the code with the customer before enrolling.");
+                }
             }
         }
     }

@@ -190,6 +190,7 @@
                                                    placeholder="e.g. UJEJ79VIED">
                                         </div>
                                         <div class="form-note">Only if the order doesn't have it. The deposit must be paid to the customer's account.</div>
+                                        <div id="depositCheck" class="form-note mt-1 fw-medium" hidden></div>
                                         <div id="depositChoices" class="mt-2" hidden>
                                             <div class="form-note mb-1">Payments on this account &mdash; tap the deposit instead of typing it:</div>
                                             <div id="depositChoiceList" class="d-flex flex-wrap" style="gap:6px;"></div>
@@ -270,5 +271,46 @@
         account.addEventListener('change', load);
         if (order) order.addEventListener('change', load);
         load();
+    })();
+
+    // Deposit check (DepositLookup): the code that will be used -- typed,
+    // else the order's own -- with its amount and time, and whether it was
+    // paid to this customer's ID. Red when it wasn't, or when another
+    // customer's order carries it.
+    (function () {
+        var account = document.getElementById('accountId');
+        var order = document.getElementById('orderId');
+        var code = document.getElementById('mpesaCode');
+        var line = document.getElementById('depositCheck');
+        if (!code || !line) return;
+
+        function check() {
+            var typed = (code.value || '').trim();
+            var orderId = (order && order.value || '').trim();
+            if (typed.length > 0 && typed.length < 10) { line.hidden = true; return; }
+            if (typed.length === 0 && !orderId) { line.hidden = true; return; }
+            var url = '/enrolments/deposit-check?code=' + encodeURIComponent(typed)
+                + '&orderId=' + encodeURIComponent(orderId || '0')
+                + '&accountId=' + encodeURIComponent((account && account.value || '0').trim() || '0');
+            fetch(url, { credentials: 'same-origin' })
+                .then(function (r) { return r.ok ? r.json() : null; })
+                .then(function (r) {
+                    if (!r) { line.hidden = true; return; }
+                    line.textContent = (r.ok ? '\u2713 ' : (r.hasCode ? '\u2717 ' : '')) + r.message;
+                    // r.ok is false for a short deposit too: red, before Submit.
+                    line.className = 'form-note mt-1 fw-medium ' + (r.ok ? 'text-success' : r.hasCode ? 'text-danger' : 'text-soft');
+                    line.hidden = false;
+                })
+                .catch(function () { line.hidden = true; });
+        }
+
+        code.addEventListener('input', check);
+        code.addEventListener('change', check);
+        if (order) order.addEventListener('change', check);
+        if (account) account.addEventListener('change', check);
+        document.addEventListener('click', function (e) {
+            if (e.target && e.target.closest && e.target.closest('#depositChoiceList button')) { setTimeout(check, 0); }
+        });
+        check();
     })();
 </script>

@@ -18,6 +18,16 @@ namespace Ranalo.DataStore
         Task<string?> RecordTacAsync(string tac, string brand, string source, string? imei);
 
         Task<List<DepositPayment>> GetPaymentsByMpesaCodeAsync(string mpesaCode);
+        // Every order carrying this deposit code (DepositCodeSharingRule).
+        Task<List<Ranalo.Woocommece.Api.Services.OrderWithCode>> GetOrdersWithDepositCodeAsync(string mpesaCode);
+        // The account a deposit code was paid to (after Assign Payments), or null if not received.
+        Task<string?> GetDepositPaidToAsync(string mpesaCode);
+        // The order itself and every order sharing its deposit code, ID or contract (OrderDepositWarnings).
+        Task<List<Ranalo.Services.RelatedOrder>> GetRelatedOrdersAsync(long orderId);
+        // The website code the sync refused for this order, or null (Database/Deposits/001).
+        Task<string?> GetRefusedDepositAsync(long orderId);
+        // The open contract on an account, with the orders linked to it (OrderDepositWarnings).
+        Task<Ranalo.Services.OpenContractOnAccount?> GetOpenContractOnAccountAsync(string accountNo);
         Task<List<string>> GetOrderProductNamesAsync(long orderId);
         Task<decimal?> GetOrderDailySalePriceAsync(long orderId);
         Task<decimal?> GetOrderDepositAmountAsync(long orderId);
@@ -70,6 +80,71 @@ namespace Ranalo.DataStore
                 return null;
             }
         }
+
+        public async Task<List<Ranalo.Woocommece.Api.Services.OrderWithCode>> GetOrdersWithDepositCodeAsync(string mpesaCode) =>
+            (await _db.QueryAsync<Ranalo.Woocommece.Api.Services.OrderWithCode>(@"
+                SELECT CAST(OrderID AS BIGINT) AS OrderId,
+                       CAST(NationalId AS NVARCHAR(100)) AS NationalId,
+                       CAST([Status] AS NVARCHAR(100)) AS Status
+                FROM dbo.Woo_Orders
+                WHERE LTRIM(RTRIM(MpesaDepositRef)) = @MpesaCode",
+                new { MpesaCode = mpesaCode.Trim() })).ToList();
+
+        public async Task<Ranalo.Services.OpenContractOnAccount?> GetOpenContractOnAccountAsync(string accountNo)
+        {
+            if (!long.TryParse(accountNo.Trim(), out var account))
+            {
+                return null;
+            }
+
+            var contract = await _db.QueryFirstOrDefaultAsync<Ranalo.Services.OpenContractOnAccount>(@"
+                SELECT TOP 1 ContractID AS ContractId, StartDate, Created
+                FROM dbo.Contract_Info WHERE ID = @Account AND EndDate IS NULL
+                ORDER BY ContractID DESC", new { Account = account });
+            if (contract != null)
+            {
+                contract.OrderIds = (await _db.QueryAsync<long>(
+                    "SELECT CAST(OrderID AS BIGINT) FROM dbo.Woo_Orders WHERE ContractId = @ContractId",
+                    new { contract.ContractId })).ToList();
+            }
+
+            return contract;
+        }
+
+        public async Task<string?> GetRefusedDepositAsync(long orderId)
+        {
+            try
+            {
+                return await _db.QueryFirstOrDefaultAsync<string?>(
+                    "SELECT TOP 1 RefusedDepositRef FROM dbo.Woo_Orders WHERE OrderID = @OrderId ORDER BY Id DESC",
+                    new { OrderId = orderId });
+            }
+            catch (SqlException ex) when (ex.Number == 207)
+            {
+                return null; // Database/Deposits/001 not run yet.
+            }
+        }
+
+        public async Task<string?> GetDepositPaidToAsync(string mpesaCode) =>
+            await _db.QueryFirstOrDefaultAsync<string?>(@"
+                SELECT TOP 1 CAST(COALESCE(op.AccountNo, kp.AccountNo) AS NVARCHAR(100))
+                FROM dbo.KosePayments kp
+                OUTER APPLY (SELECT TOP 1 o.AccountNo FROM dbo.OrphanedPayments o
+                             WHERE o.MpesaCode = kp.MpesaCode ORDER BY o.DateCreated DESC) op
+                WHERE LTRIM(RTRIM(kp.MpesaCode)) = @MpesaCode",
+                new { MpesaCode = mpesaCode.Trim() });
+
+        public async Task<List<Ranalo.Services.RelatedOrder>> GetRelatedOrdersAsync(long orderId) =>
+            (await _db.QueryAsync<Ranalo.Services.RelatedOrder>(@"
+                SELECT CAST(o.OrderID AS BIGINT) AS OrderId, o.NationalId, o.[Status], o.MpesaDepositRef, o.ContractId
+                FROM dbo.Woo_Orders me
+                JOIN dbo.Woo_Orders o
+                  ON o.OrderID = me.OrderID
+                  OR (LEN(LTRIM(RTRIM(me.MpesaDepositRef))) >= 8 AND LTRIM(RTRIM(o.MpesaDepositRef)) = LTRIM(RTRIM(me.MpesaDepositRef)))
+                  OR (LEN(LTRIM(RTRIM(me.NationalId))) >= 5 AND LTRIM(RTRIM(o.NationalId)) = LTRIM(RTRIM(me.NationalId)))
+                  OR (me.ContractId IS NOT NULL AND o.ContractId = me.ContractId)
+                WHERE me.OrderID = @OrderId",
+                new { OrderId = orderId })).ToList();
 
         public async Task<List<DepositPayment>> GetPaymentsByMpesaCodeAsync(string mpesaCode)
         {

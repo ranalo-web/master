@@ -1,4 +1,4 @@
-﻿using Ranalo.Woocommece.Api.Models;
+using Ranalo.Woocommece.Api.Models;
 using System.Data;
 using Dapper;
 
@@ -102,6 +102,24 @@ namespace Ranalo.Woocommece.Api.DataStore
         {
             var sql = "SELECT * FROM [dbo].[KosePayments] WHERE MpesaCode = @MpesaCode";
             return await _db.QueryFirstOrDefaultAsync<MpesaRecord>(sql, new { MpesaCode = mpesaCode });
+        }
+
+        public async Task SetRefusedDepositAsync(long orderId, string? refusedCode)
+        {
+            try
+            {
+                await _db.ExecuteAsync(@"
+                    UPDATE Woo_Orders
+                    SET RefusedDepositRef = @Code,
+                        RefusedDepositAt = CASE WHEN @Code IS NULL THEN NULL ELSE SYSUTCDATETIME() END
+                    WHERE OrderID = @OrderId
+                      AND ISNULL(RefusedDepositRef, '') <> ISNULL(@Code, '')",
+                    new { OrderId = orderId, Code = refusedCode });
+            }
+            catch (System.Data.SqlClient.SqlException ex) when (ex.Number == 207)
+            {
+                // Database/Deposits/001 not run yet: nothing to record.
+            }
         }
 
         public async Task<string?> GetPaymentAccountNoAsync(string mpesaCode)

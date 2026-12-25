@@ -114,7 +114,7 @@ namespace Ranalo.Controllers
 
             if (!await _syncService.CreateContractSingle(contractToUpdate))
             {
-                TempData["ContractError"] = $"No contract created: there is no device on account {deviceId}. Enrol the device first, or use the device's account number.";
+                TempData["ContractError"] = $"No contract created: either there is no device on account {deviceId} (enrol the device first, or use the device's account number), or account {deviceId} already has an open contract that belongs to another order.";
             }
 
             return RedirectToAction("Index", "Contract");

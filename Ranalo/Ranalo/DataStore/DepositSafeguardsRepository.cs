@@ -10,6 +10,10 @@ namespace Ranalo.DataStore
     {
         Task<List<AccountPayment>> GetAccountPaymentsAsync(long accountNo, DateTime since);
         Task<List<ApprovedWithoutContract>> GetApprovedWithoutContractAsync(DateTime approvedBefore, DateTime approvedAfter);
+        // The enrolment page's deposit check (DepositLookup).
+        Task<DepositPaymentInfo?> GetDepositPaymentAsync(string mpesaCode);
+        Task<(string? MpesaDepositRef, string? NationalId, decimal TotalAmount)> GetOrderDepositAsync(long orderId);
+        Task<List<Ranalo.Woocommece.Api.Services.OrderWithCode>> GetOrdersWithDepositCodeAsync(string mpesaCode);
     }
 
     public class DepositSafeguardsRepository : IDepositSafeguardsRepository
@@ -69,5 +73,34 @@ namespace Ranalo.DataStore
                 new { ApprovedBefore = approvedBefore, ApprovedAfter = approvedAfter });
             return rows.ToList();
         }
+
+        public async Task<DepositPaymentInfo?> GetDepositPaymentAsync(string mpesaCode) =>
+            await _db.QueryFirstOrDefaultAsync<DepositPaymentInfo>(@"
+                SELECT TOP 1
+                       CAST(kp.MpesaCode AS NVARCHAR(100)) AS MpesaCode,
+                       CAST(COALESCE(op.AccountNo, kp.AccountNo) AS NVARCHAR(100)) AS PaidTo,
+                       CAST(LTRIM(RTRIM(ISNULL(kp.FirstName, '') + ' ' + ISNULL(kp.LastName, ''))) AS NVARCHAR(200)) AS PayerName,
+                       CAST(ISNULL(kp.AmountValue, 0) AS DECIMAL(18,2)) AS Amount,
+                       kp.PaymentDateValue AS PaidAt
+                FROM KosePayments kp
+                OUTER APPLY (SELECT TOP 1 o.AccountNo FROM OrphanedPayments o
+                             WHERE o.MpesaCode = kp.MpesaCode ORDER BY o.DateCreated DESC) op
+                WHERE LTRIM(RTRIM(kp.MpesaCode)) = @MpesaCode",
+                new { MpesaCode = mpesaCode.Trim() });
+
+        public async Task<(string? MpesaDepositRef, string? NationalId, decimal TotalAmount)> GetOrderDepositAsync(long orderId) =>
+            await _db.QueryFirstOrDefaultAsync<(string?, string?, decimal)>(@"
+                SELECT TOP 1 CAST(MpesaDepositRef AS NVARCHAR(100)), CAST(NationalId AS NVARCHAR(100)), CAST(ISNULL(TotalAmount, 0) AS DECIMAL(18,2))
+                FROM Woo_Orders WHERE OrderID = @OrderId ORDER BY Id DESC",
+                new { OrderId = orderId });
+
+        public async Task<List<Ranalo.Woocommece.Api.Services.OrderWithCode>> GetOrdersWithDepositCodeAsync(string mpesaCode) =>
+            (await _db.QueryAsync<Ranalo.Woocommece.Api.Services.OrderWithCode>(@"
+                SELECT CAST(OrderID AS BIGINT) AS OrderId,
+                       CAST(NationalId AS NVARCHAR(100)) AS NationalId,
+                       CAST([Status] AS NVARCHAR(100)) AS Status
+                FROM Woo_Orders
+                WHERE LTRIM(RTRIM(MpesaDepositRef)) = @MpesaCode",
+                new { MpesaCode = mpesaCode.Trim() })).ToList();
     }
 }

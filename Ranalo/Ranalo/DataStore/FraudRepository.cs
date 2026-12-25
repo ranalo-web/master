@@ -103,7 +103,12 @@ namespace Ranalo.DataStore
                     acct.AccountNo,
                     dl.DealerId,
                     dl.CompanyName AS DealerName,
-                    oc.AssignedAgentId AS AgentUserId
+                    oc.AssignedAgentId AS AgentUserId,
+                    paid.AccountNo AS DepositPaidTo,
+                    o.ContractId,
+                    oc2.ContractID AS OpenContractId,
+                    oc2.Created AS OpenContractCreated,
+                    CAST(CASE WHEN oc2.OtherOrder IS NULL THEN 0 ELSE 1 END AS BIT) AS OpenContractHasOtherOrder
                 FROM Latest o
                 LEFT JOIN Contract_Info ci ON ci.ContractID = o.ContractId
                 -- No contract yet: the enrolled account the deposit was paid to.
@@ -115,6 +120,24 @@ namespace Ranalo.DataStore
                     WHERE ci.ID IS NULL AND LEN(o.MpesaDepositRef) >= 8 AND kp.MpesaCode = o.MpesaDepositRef
                 ) dep
                 CROSS APPLY (SELECT COALESCE(ci.ID, dep.AccountNo) AS AccountNo) acct
+                -- Where the deposit was paid, device or not (DEPOSIT_NOT_ON_ID).
+                OUTER APPLY (
+                    SELECT TOP 1 CAST(COALESCE(op2.AccountNo, kp2.AccountNo) AS NVARCHAR(100)) AS AccountNo
+                    FROM KosePayments kp2
+                    OUTER APPLY (SELECT TOP 1 x.AccountNo FROM OrphanedPayments x
+                                 WHERE x.MpesaCode = kp2.MpesaCode ORDER BY x.DateCreated DESC) op2
+                    WHERE LEN(o.MpesaDepositRef) >= 8 AND kp2.MpesaCode = o.MpesaDepositRef
+                ) paid
+                -- No contract yet: the open contract on the account the deposit
+                -- went to, which the sync won't reuse if older (HELD_OLDER_CONTRACT).
+                OUTER APPLY (
+                    SELECT TOP 1 x.ContractID, x.Created,
+                           (SELECT TOP 1 w.OrderID FROM Woo_Orders w
+                            WHERE w.ContractId = x.ContractID AND w.OrderID <> o.OrderID) AS OtherOrder
+                    FROM Contract_Info x
+                    WHERE o.ContractId IS NULL AND x.EndDate IS NULL AND x.ID = TRY_CAST(paid.AccountNo AS BIGINT)
+                    ORDER BY x.ContractID DESC
+                ) oc2
                 LEFT JOIN Devices d ON d.Id = acct.AccountNo
                 LEFT JOIN Dealers dl ON dl.DealerReference = d.DeviceGroupId
                 OUTER APPLY (
@@ -125,7 +148,29 @@ namespace Ranalo.DataStore
                 WHERE o.rn = 1
                   AND ISNULL(o.Status, '') NOT IN ('cancelled', 'failed', 'checkout-draft', 'rejected', 'trash', 'refunded')";
 
-            return (await _db.QueryAsync<FraudOrderRow>(sql, commandTimeout: 60)).ToList();
+            var rows = (await _db.QueryAsync<FraudOrderRow>(sql, commandTimeout: 60)).ToList();
+
+            // Website codes the sync refused (DEPOSIT_REFUSED).
+            try
+            {
+                var refused = (await _db.QueryAsync<(long OrderId, string Code)>(@"
+                    SELECT OrderID, RefusedDepositRef FROM Woo_Orders
+                    WHERE RefusedDepositRef IS NOT NULL", commandTimeout: 60))
+                    .GroupBy(r => r.OrderId).ToDictionary(g => g.Key, g => g.First().Code);
+                foreach (var row in rows)
+                {
+                    if (refused.TryGetValue(row.OrderId, out var code))
+                    {
+                        row.RefusedDepositRef = code;
+                    }
+                }
+            }
+            catch (System.Data.SqlClient.SqlException ex) when (ex.Number == 207)
+            {
+                // Database/Deposits/001 not run yet.
+            }
+
+            return rows;
         }
 
         public async Task<List<FraudNextOfKinRow>> GetNextOfKinAsync()

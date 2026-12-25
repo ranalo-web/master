@@ -57,7 +57,7 @@ namespace Ranolo.Web.Tests
         public void JunkIdsImeisAndDepositCodesAreIgnored()
         {
             Assert.That(FraudRules.NormalizeNationalId("22hh..**88"), Is.Null);
-            Assert.That(FraudRules.NormalizeNationalId(" 0040143065 "), Is.EqualTo("40143065"));
+            Assert.That(FraudRules.NormalizeNationalId(" 0050000005 "), Is.EqualTo("50000005"));
             Assert.That(FraudRules.NormalizeImei("35825340118053"), Is.Null);
             Assert.That(FraudRules.NormalizeImei("358253401180537"), Is.EqualTo("358253401180537"));
             Assert.That(FraudRules.NormalizeMpesaRef("MPESA123"), Is.Null);
@@ -256,6 +256,95 @@ namespace Ranolo.Web.Tests
             var items = FraudRules.VerificationItems(flags, new[] { a, b }, Array.Empty<FraudOrderRow>());
             Assert.That(items.Single().AccountNo, Is.EqualTo(1));
             Assert.That(items.Single().Status, Is.EqualTo(VerificationStatus.Failed));
+        }
+    
+        [Test]
+        public void DepositPaidToSomeoneElse_IsFlagged()
+        {
+            // 24 Dec 2026: Customer A's order carried Customer B's repayment to 7000001.
+            var o = Order(20507, "400000001", mpesa: "QKOCCCCC03");
+            o.DepositPaidTo = "7000001";
+
+            var flags = Run(orders: new[] { o });
+
+            var flag = flags.Single(f => f.CheckCode == FraudCheckCodes.DepositNotOnId);
+            Assert.That(flag.Evidence, Does.Contain("paid to account 7000001"));
+        }
+
+        [Test]
+        public void DepositPaidToTheCustomersId_IsNotFlagged()
+        {
+            var own = Order(20507, "400000001", mpesa: "QKOAAAAA01");
+            own.DepositPaidTo = "400000001";
+            var second = Order(20508, "30000002", mpesa: "QKOBBBBB02");
+            second.DepositPaidTo = "300000021";
+
+            Assert.That(Run(orders: new[] { own, second }).Where(f => f.CheckCode == FraudCheckCodes.DepositNotOnId), Is.Empty);
+        }
+
+        [Test]
+        public void DepositNotOnId_SkipsOrdersBeforeOctober2026()
+        {
+            // Nuovo customers paid deposits to their device number back then.
+            var old = Order(19000, "50000005", mpesa: "QKODDDDD04");
+            old.DepositPaidTo = "9000001";
+            old.DateCreated = new DateTime(2026, 9, 30);
+
+            Assert.That(Run(orders: new[] { old }).Where(f => f.CheckCode == FraudCheckCodes.DepositNotOnId), Is.Empty);
+        }
+
+        [Test]
+        public void ContractHoldingTwoCustomersOrders_IsFlagged()
+        {
+            // Contract 102 held Customer B's 17981 and Customer A's 20507.
+            var customerB = Order(17981, "60000006");
+            customerB.ContractId = 102;
+            var customerA = Order(20507, "400000001");
+            customerA.ContractId = 102;
+            var sameCustomer = Order(30000, "60000006");
+            sameCustomer.ContractId = 200;
+            var sameCustomer2 = Order(30001, "60000006");
+            sameCustomer2.ContractId = 200;
+
+            var flags = Run(orders: new[] { customerB, customerA, sameCustomer, sameCustomer2 }).Where(f => f.CheckCode == FraudCheckCodes.ContractShared).ToList();
+
+            Assert.That(flags, Has.Count.EqualTo(1));
+            Assert.That(flags[0].OrderIds, Is.EquivalentTo(new long[] { 17981, 20507 }));
+        }
+    
+        [Test]
+        public void Refused_website_code_is_flagged()
+        {
+            var orders = new List<FraudOrderRow>
+            {
+                new() { OrderId = 20504, Status = "approved", DateCreated = new DateTime(2026, 12, 24), NationalId = "30000002",
+                        MpesaDepositRef = "QKOBBBBB02", RefusedDepositRef = "QKOAAAAA01", ContractId = 818 },
+            };
+
+            var flags = FraudRules.Evaluate(new List<FraudContractRow>(), orders, new List<FraudNextOfKinRow>(), new List<FraudDeviceRow>(), new DateTime(2026, 12, 25))
+                .Where(f => f.CheckCode == FraudCheckCodes.DepositRefused).ToList();
+
+            Assert.That(flags, Has.Count.EqualTo(1));
+            Assert.That(flags[0].Evidence, Does.Contain("the website has QKOAAAAA01, the app kept QKOBBBBB02"));
+        }
+
+        [Test]
+        public void Order_held_by_an_older_contract_is_flagged()
+        {
+            var orders = new List<FraudOrderRow>
+            {
+                // Second phone, deposit to the ID where a 2025 loan is open.
+                new() { OrderId = 20600, Status = "approved", DateCreated = new DateTime(2026, 12, 26, 10, 0, 0), NationalId = "400000001",
+                        MpesaDepositRef = "ABCDEF1234", DepositPaidTo = "400000001", OpenContractId = 700, OpenContractCreated = new DateTime(2025, 6, 1) },
+                // Contract created for this order minutes after it came in: not held.
+                new() { OrderId = 20601, Status = "approved", DateCreated = new DateTime(2026, 12, 26, 10, 0, 0), NationalId = "30111222",
+                        MpesaDepositRef = "ABCDEF5678", DepositPaidTo = "30111222", OpenContractId = 701, OpenContractCreated = new DateTime(2026, 12, 26, 7, 20, 0) },
+            };
+
+            var flags = FraudRules.Evaluate(new List<FraudContractRow>(), orders, new List<FraudNextOfKinRow>(), new List<FraudDeviceRow>(), new DateTime(2026, 12, 27))
+                .Where(f => f.CheckCode == FraudCheckCodes.HeldOlderContract).ToList();
+
+            Assert.That(flags.Select(f => f.OrderIds.Single()), Is.EqualTo(new long[] { 20600 }));
         }
     }
 }

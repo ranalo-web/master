@@ -278,6 +278,15 @@ namespace Ranalo.Woocommece.Api.DataStore
             
         }
 
+        public async Task<List<Ranalo.Woocommece.Api.Services.OrderWithCode>> GetOrdersWithDepositCodeAsync(string mpesaCode) =>
+            (await _db.QueryAsync<Ranalo.Woocommece.Api.Services.OrderWithCode>(@"
+                SELECT CAST(OrderID AS BIGINT) AS OrderId,
+                       CAST(NationalId AS NVARCHAR(100)) AS NationalId,
+                       CAST([Status] AS NVARCHAR(100)) AS Status
+                FROM Woo_Orders
+                WHERE LTRIM(RTRIM(MpesaDepositRef)) = @MpesaCode",
+                new { MpesaCode = mpesaCode.Trim() })).ToList();
+
         public async Task<List<ContractCreateDto>> GetContractEligibleOrders() =>
             (await _db.QueryAsync<ContractCreateDto>(ContractEligibleSql + ";")).ToList();
 
@@ -303,6 +312,8 @@ namespace Ranalo.Woocommece.Api.DataStore
         private const string ContractEligibleSql = @"SELECT wo.OrderId, 
                         	   wo.MpesaDepositRef, 
                         	   COALESCE(op.AccountNo, kp.AccountNo) AS AccountNo, 
+                        	   wo.NationalId,
+                        	   wo.DateCreated AS OrderCreated,
                         	   wo.TotalAmount,
 	                           wo.FirstName,
                                wo.DailySalePrice,
