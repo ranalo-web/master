@@ -58,7 +58,7 @@
                     }
                     else
                     {
-                        <p>Agent: 50% of the deposit upfront, plus 25% once the contract is 90 days old, not past its lock date and has a WooCommerce order. Dealer: 30% of (total paid &minus; buying price &minus; agent commission), growing with each payment. Whatever a customer is behind by is deducted from both. Accounts with no buying price earn no dealer commission until it is entered. Legacy accounts (sold before the 1 Oct 2026 rules) earn no commission; while one is <em>recovering arrears</em>, what its customer is behind by is still deducted from the dealer. <strong>Tap <em class="icon ni ni-chevron-right"></em> on any account to see exactly how it is worked out.</strong></p>
+                        <p>Agent: a 50% sale commission on the deposit, always paid, plus a 25% performance commission once the contract is 90 days old, not past its lock date and has a WooCommerce order. Dealer: 30% of (total paid &minus; buying price &minus; agent commission), growing with each payment. Whatever a customer is behind by is deducted from the dealer and from the agent's performance commission (across all their accounts), never from the agent's sale commission. Accounts with no buying price earn no dealer commission until it is entered. Legacy accounts (sold before the 1 Oct 2026 rules) earn no commission; while one is <em>recovering arrears</em>, what its customer is behind by is still deducted from the dealer. <strong>Tap <em class="icon ni ni-chevron-right"></em> on any account to see exactly how it is worked out.</strong></p>
                     }
                 </div>
             </div>
@@ -204,7 +204,7 @@
                                     <th class="wl-th wl-md" onclick="Ranalo.sortTable(this)" title="25% of deposit once 90 days old, not past lock date and with a WooCommerce order">Agent Bonus</th>
                                     <th class="wl-th wl-md" onclick="Ranalo.sortTable(this)" title="What the customer is behind by">Agent Arrears</th>
                                     <th class="wl-th wl-md" onclick="Ranalo.sortTable(this)">Agent Paid</th>
-                                    <th class="wl-th" onclick="Ranalo.sortTable(this)" title="Upfront + bonus - arrears deducted - paid"><span class="d-md-none">@(agentView ? "Your net" : "Agent")</span><span class="d-none d-md-inline">Agent Net</span></th>
+                                    <th class="wl-th" onclick="Ranalo.sortTable(this)" title="Upfront + bonus - arrears (from the bonus only) - paid"><span class="d-md-none">@(agentView ? "Your net" : "Agent")</span><span class="d-none d-md-inline">Agent Net</span></th>
                                     @if (!agentView)
                                     {
                                         <th class="wl-th wl-md" onclick="Ranalo.sortTable(this)">Total Paid</th>
@@ -272,7 +272,7 @@
                                                     <span class="text-soft">in @c.DaysToBonus days</span>
                                                 }
                                             </td>
-                                            <td class="wl-md @(c.AgentArrearsDeducted > 0 ? "text-danger" : "")">KES @c.AgentArrearsDeducted.ToString("N0")</td>
+                                            <td class="wl-md @(c.AgentArrearsDeducted > 0 ? "text-danger" : "")" title="@(c.AgentArrearsDeducted > c.AgentArrearsWithheld ? $"KES {c.AgentArrearsWithheld:N0} off this account's bonus; the rest off bonuses on the agent's other accounts" : "")">KES @c.AgentArrearsDeducted.ToString("N0")</td>
                                             <td class="wl-md">KES @c.AgentPaid.ToString("N0")</td>
                                             <td class="fw-medium @(c.AgentNet < 0 ? "text-danger" : "")">KES @c.AgentNet.ToString("N0")</td>
                                         }
@@ -412,8 +412,21 @@
                                                                 </div>
                                                             </li>
                                                             <li>
-                                                                <div class="wl-line"><span><strong>Less arrears</strong></span><span class="@(c.AgentArrearsDeducted > 0 ? "text-danger" : "")">&minus; KES @c.AgentArrearsDeducted.ToString("N0")</span></div>
-                                                                <div class="wl-note">@(c.IsBehind ? "The customer is behind by this much, so it is held back until they catch up (written-off accounts included)." : "Nothing held back: the customer isn't behind.")</div>
+                                                                <div class="wl-line"><span><strong>Less arrears</strong> (from the bonus only)</span><span class="@(c.AgentArrearsWithheld > 0 ? "text-danger" : "")">&minus; KES @c.AgentArrearsWithheld.ToString("N0")</span></div>
+                                                                <div class="wl-note">
+                                                                    @if (!c.IsBehind)
+                                                                    {
+                                                                        <text>Nothing held back: the customer isn't behind.</text>
+                                                                    }
+                                                                    else if (c.AgentArrearsDeducted > c.AgentArrearsWithheld)
+                                                                    {
+                                                                        <text>The customer is behind by KES @c.AgentArrearsDeducted.ToString("N0") (written-off accounts included). It comes off performance commission only, never the sale commission: KES @c.AgentArrearsWithheld.ToString("N0") here, the rest off bonuses on @(agentView ? "your" : "the agent's") other accounts, until they catch up.</text>
+                                                                    }
+                                                                    else
+                                                                    {
+                                                                        <text>The customer is behind by this much, so it is held back from the bonus until they catch up (written-off accounts included). The sale commission is never touched.</text>
+                                                                    }
+                                                                </div>
                                                             </li>
                                                             <li>
                                                                 <div class="wl-line"><span><strong>Less already paid</strong> @(agentView ? "to you" : "to the agent")</span><span>&minus; KES @c.AgentPaid.ToString("N0")</span></div>

@@ -8,7 +8,7 @@
     var filter = Model.PayeeTypeFilter;
     var suspendedCount = Model.Payees.Count(p => p.IsSuspended);
     var totalPayable = Model.Payees.Sum(p => p.Payable);
-    var totalHeld = Model.Payees.Where(p => p.IsSuspended).Sum(p => p.Pool.Owed);
+    var totalHeld = Model.Payees.Where(p => p.IsSuspended).Sum(p => p.Pool.Owed - p.Payable);
     var search = Model.Search;
     // The table leaves suspended dealers/agents out when "Hide suspended" is
     // on; the cards above it still count everyone.
@@ -181,7 +181,11 @@
                                             @if (p.IsSuspended)
                                             {
                                                 <span class="badge badge-dim bg-danger">Suspended</span>
-                                                <span class="d-block sub-text">KES @p.Pool.Owed.ToString("N0") held</span>
+                                                @if (p.Payable > 0)
+                                                {
+                                                    <span class="d-block fw-bold text-success">KES @p.Payable.ToString("N0") sale commission</span>
+                                                }
+                                                <span class="d-block sub-text">KES @((p.Pool.Owed - p.Payable).ToString("N0")) held</span>
                                             }
                                             else
                                             {

@@ -42,7 +42,14 @@
         <div class="alert alert-warning alert-icon">
             <em class="icon ni ni-alert-circle"></em>
             <strong>Commissions suspended.</strong> @p.AccountsInArrears of @p.Accounts accounts (@p.DefaultRatePct.ToString("0.#")%) are more than 7 days past their lock date, above the @threshold% limit.
-            KES @p.Pool.Owed.ToString("N0") is held and becomes payable once the rate is back at @threshold% or below.
+            @if (isAgent)
+            {
+                <text>Their sale commission (upfront) is still paid. KES @((p.Pool.Owed - p.Payable).ToString("N0")) of performance commission (bonus) is held and becomes payable once the rate is back at @threshold% or below.</text>
+            }
+            else
+            {
+                <text>KES @p.Pool.Owed.ToString("N0") is held and becomes payable once the rate is back at @threshold% or below.</text>
+            }
         </div>
     }
 
@@ -66,7 +73,7 @@
                 <div class="card card-bordered h-100"><div class="card-inner">
                     <span class="sub-text">Withheld for arrears</span>
                     <span class="d-block fs-5 fw-bold text-warning">KES @p.Pool.Withheld.ToString("N0")</span>
-                    <span class="d-block text-soft small">Deducted across all accounts</span>
+                    <span class="d-block text-soft small">@(isAgent ? "From performance commission only" : "Deducted across all accounts")</span>
                 </div></div>
             </div>
             <div class="col-6 col-lg-3">
@@ -221,7 +228,11 @@
                                                                 }
                                                             </div>
                                                             <div class="d-flex justify-content-between fw-medium border-top mt-1 pt-1"><span>Earned</span><span>KES @b.AgentEarned.ToString("N0")</span></div>
-                                                            <div class="d-flex justify-content-between"><span class="text-soft">Less arrears (customer is behind by)</span><span class="text-danger">(@b.AgentArrearsDeducted.ToString("N0"))</span></div>
+                                                            <div class="d-flex justify-content-between"><span class="text-soft">Less arrears (from the bonus only)</span><span class="text-danger">(@b.AgentArrearsWithheld.ToString("N0"))</span></div>
+                                                            @if (b.AgentArrearsDeducted > b.AgentArrearsWithheld)
+                                                            {
+                                                                <div class="small text-soft ps-2">Customer is behind by KES @b.AgentArrearsDeducted.ToString("N0"). The other KES @((b.AgentArrearsDeducted - b.AgentArrearsWithheld).ToString("N0")) comes off bonuses on their other accounts, never off a sale commission.</div>
+                                                            }
                                                             <div class="d-flex justify-content-between"><span class="text-soft">Less already paid</span><span>(@b.AgentPaid.ToString("N0"))</span></div>
                                                             <div class="d-flex justify-content-between small"><span class="text-soft ps-2">upfront paid / due</span><span>@a.UpfrontPaid.ToString("N0") of @a.Upfront.ToString("N0")</span></div>
                                                             <div class="d-flex justify-content-between small"><span class="text-soft ps-2">bonus paid / earned</span><span>@a.BonusPaid.ToString("N0") of @a.BonusEarned.ToString("N0")</span></div>
@@ -425,6 +436,9 @@
             var poolOwed = @p.Pool.Owed.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var advancePool = @p.AdvancePayable.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var suspended = @(p.IsSuspended ? "true" : "false");
+            var saleOwed = @p.SaleOwed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var performanceOwed = @p.PerformanceOwed.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            var isAgent = @(isAgent ? "true" : "false");
             var boxes = Array.prototype.slice.call(document.querySelectorAll('.pay-account'));
             var amount = document.getElementById('pay-amount');
             var past = document.getElementById('pay-past');
@@ -452,8 +466,14 @@
             }
             var dueLabels = { Upfront: 'Upfront still due on ticked accounts', Bonus: 'Bonus still due on ticked accounts', Advance: 'Advance room on ticked accounts' };
 
+            function sum(list, key) {
+                return list.reduce(function (s, b) { return s + parseFloat(b.dataset[key] || '0'); }, 0);
+            }
+
             // Same rule as CommissionPayoutRules.Payable: arrears on all the
             // payee's accounts come off, so never more than their pooled Owed.
+            // Agents: arrears come off the bonus only, so the upfront is always
+            // payable; while suspended only the upfront is.
             function update() {
                 var ticked = boxes.filter(function (b) { return b.checked; });
                 var unpaid = ticked.reduce(function (s, b) { return s + room(b); }, 0);
@@ -461,7 +481,17 @@
                 // Advances: same cap as CommissionPayoutRules.AdvancePayable,
                 // and no "already made" override.
                 var advance = paymentType() === 'Advance';
-                var payable = suspended ? 0 : Math.min(advance ? advancePool : poolOwed, unpaid);
+                var payable;
+                if (isAgent) {
+                    var up = Math.min(saleOwed, sum(ticked, 'upfrontDue'));
+                    var bonus = suspended ? 0 : Math.min(performanceOwed, sum(ticked, 'bonusDue'));
+                    var r = paymentType() === 'Upfront' ? up
+                        : paymentType() === 'Bonus' ? bonus
+                        : Math.min(sum(ticked, 'unpaid'), up + bonus);
+                    payable = Math.min(poolOwed, r);
+                } else {
+                    payable = suspended ? 0 : Math.min(advance ? advancePool : poolOwed, unpaid);
+                }
                 past.disabled = advance;
                 if (advance) { past.checked = false; }
                 document.getElementById('sel-count').textContent = ticked.length;

@@ -959,7 +959,7 @@ namespace Ranalo.Services
                 Paid = perAgent.Sum(a => a.Pool.Paid),
                 Owed = perAgent.Sum(a => a.Pool.Owed),
                 Payable = perAgent.Sum(a => a.Payable),
-                HeldSuspended = perAgent.Where(a => a.IsSuspended).Sum(a => a.Pool.Owed),
+                HeldSuspended = perAgent.Where(a => a.IsSuspended).Sum(a => a.Pool.Owed - a.Payable),
                 SuspendedAgents = perAgent.Count(a => a.IsSuspended),
                 UpfrontDue = perAgent.Sum(a => a.UpfrontDue),
                 BonusDue = perAgent.Sum(a => a.BonusDue),
@@ -970,7 +970,7 @@ namespace Ranalo.Services
                 {
                     details.TryGetValue(a.AccountId, out var d);
                     var c = a.Commission;
-                    var net = c.AgentEarned - c.AgentArrearsDeducted - c.AgentPaid;
+                    var net = c.AgentNet;
                     return new DashboardCommissionAccount
                     {
                         AccountId = a.AccountId,
@@ -978,10 +978,10 @@ namespace Ranalo.Services
                         AgentName = d?.AgentName ?? a.AgentName ?? $"Agent #{a.AgentId}",
                         DealerName = d?.DealerName ?? a.DealerName,
                         Earned = c.AgentEarned,
-                        ArrearsDeducted = c.AgentArrearsDeducted,
+                        ArrearsDeducted = c.AgentArrearsWithheld,
                         Paid = c.AgentPaid,
                         Net = net,
-                        Status = c.AgentArrearsDeducted > 0 ? "Withheld" : net > 0 ? "Owed" : "Paid",
+                        Status = c.AgentArrearsWithheld > 0 ? "Withheld" : net > 0 ? "Owed" : "Paid",
                         Upfront = c.AgentUpfront,
                         UpfrontPaid = Math.Min(c.AgentUpfront, Math.Max(0, c.AgentPaid - a.AgentBonusPaid)),
                         Bonus = c.BonusEarned ? c.AgentBonus : a.Deposit * CommissionCalculator.AgentBonusRate,
@@ -1014,7 +1014,7 @@ namespace Ranalo.Services
             model.CommissionWithheldForArrears = agents.Sum(a => a.Pool.Withheld);
             model.CommissionPaidToAgents = agents.Sum(a => a.Pool.Paid);
             model.AgentsSuspendedCount = agents.Count(a => a.IsSuspended);
-            model.AgentCommissionHeld = agents.Where(a => a.IsSuspended).Sum(a => a.Pool.Owed);
+            model.AgentCommissionHeld = agents.Where(a => a.IsSuspended).Sum(a => a.Pool.Owed - a.Payable);
             model.AgentUpfrontDue = agents.Sum(a => a.UpfrontDue);
             model.AgentBonusDue = agents.Sum(a => a.BonusDue);
             model.BonusHeldNoWooOrderCount = agents.Sum(a => a.BonusHeldNoWooOrderCount);
